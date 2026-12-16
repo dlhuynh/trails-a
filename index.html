@@ -142,6 +142,7 @@
   <div class="err" id="setupErr"></div>
   <div class="actions">
     <button id="toInstr">Continue to instructions</button>
+    <button class="secondary" id="cueTestBtn">Test cue timing on this device</button>
     <button class="secondary" id="exportBtnSetup">Export stored data (CSV)</button>
     <span class="note" id="storedInfo" style="align-self:center"></span>
   </div>
@@ -197,6 +198,21 @@
   <div id="debugBox"></div>
   <div id="arena">
     <div id="cue"></div>
+  </div>
+</section>
+
+<!-- ============ CUE TIMING TEST ============ -->
+<section id="cuetest" class="screen">
+  <div id="ctDisc" style="position:absolute;border-radius:50%;background:rgb(255,196,0);visibility:hidden;pointer-events:none"></div>
+  <div class="panel center" style="position:relative">
+    <h1>Cue timing test</h1>
+    <p class="sub" id="ctInfo"></p>
+    <table class="sum" id="ctTable"></table>
+    <p class="note" id="ctNote"></p>
+    <div class="actions" style="justify-content:center">
+      <button id="ctRun">Run again</button>
+      <button class="secondary" id="ctBack">Back to settings</button>
+    </div>
   </div>
 </section>
 
@@ -336,7 +352,7 @@ const COLUMNS = [
   'response_event_ts','response_handler_now','response_ts_source',
   'prev_correct_ref_ts','rt_ms','rt_from_prev_response_ms',
   'cue_shown','cue_target_number','cue_center_x','cue_center_y','cue_offset_from_target_px',
-  'cue_scheduled_ts','cue_onset_raf_ts','cue_onset_now','cue_offset_raf_ts','cue_offset_now','cue_duration_measured_ms','cue_end_reason',
+  'cue_scheduled_ts','cue_onset_raf_ts','cue_onset_now','cue_offset_raf_ts','cue_offset_now','cue_duration_measured_ms','cue_duration_measured_now_ms','cue_frames_visible','cue_end_reason',
   'cue_onset_relative_to_prev_tap_ms',
   'median_frame_interval_ms','visibility_hidden_during_trial','resized_during_trial','wallclock_iso'
 ];
@@ -461,29 +477,32 @@ function positionCue(c) {
   c.cx = cx; c.cy = cy;
   Object.assign(cueEl.style, { width: c.cueD + 'px', height: c.cueD + 'px', left: (cx - c.cueD / 2) + 'px', top: (cy - c.cueD / 2) + 'px', opacity: state.settings.cue_opacity });
 }
-function cueLoop(ts) {
-  const t = state.trial; if (!t || !state.running) return;
-  const c = t.activeCue; if (!c) return;
+// One rAF loop per cue (a stale loop from an aborted cue exits immediately).
+// The cue is hidden only when BOTH clocks (rAF timestamp and performance.now) show
+// that the nominal duration (minus 3 ms tolerance) has elapsed, so a misbehaving rAF clock cannot end it early.
+function cueLoop(c, ts) {
+  const t = state.trial; if (!t || !state.running || t.activeCue !== c) return;
   const S = state.settings;
   if (c.status === 'pending') {
     if (now() >= c.scheduledTs) {
       positionCue(c);
       cueEl.style.visibility = 'visible';
-      c.onsetRaf = ts; c.onsetNow = now(); c.status = 'on';
+      c.onsetRaf = ts; c.onsetNow = now(); c.status = 'on'; c.frames = 1;
     }
-    requestAnimationFrame(cueLoop);
+    requestAnimationFrame(ts2 => cueLoop(c, ts2));
   } else if (c.status === 'on') {
-    if (ts - c.onsetRaf >= S.cue_duration_ms - 3) {
+    const tn = now();
+    if (ts - c.onsetRaf >= S.cue_duration_ms - 3 && tn - c.onsetNow >= S.cue_duration_ms - 3) {
       cueEl.style.visibility = 'hidden';
-      c.offsetRaf = ts; c.offsetNow = now(); c.status = 'done'; c.endReason = 'completed';
-    } else requestAnimationFrame(cueLoop);
+      c.offsetRaf = ts; c.offsetNow = tn; c.status = 'done'; c.endReason = 'completed';
+    } else { c.frames++; requestAnimationFrame(ts2 => cueLoop(c, ts2)); }
   }
 }
 function startCue(targetIdx, refTs) {
   const t = state.trial;
   const c = newCue(targetIdx, refTs);
   t.cues[targetIdx] = c; t.activeCue = c;
-  requestAnimationFrame(cueLoop);
+  requestAnimationFrame(ts => cueLoop(c, ts));
 }
 function abortActiveCue(reason) {
   const t = state.trial; const c = t && t.activeCue;
@@ -616,6 +635,8 @@ function finalizeRows(t) {
         cue_scheduled_ts: r3(c.scheduledTs),
         cue_onset_raf_ts: r3(c.onsetRaf), cue_onset_now: r3(c.onsetNow),
         cue_offset_raf_ts: r3(c.offsetRaf), cue_offset_now: r3(c.offsetNow),
+        cue_duration_measured_now_ms: c.onsetNow != null && c.offsetNow != null ? r3(c.offsetNow - c.onsetNow) : '',
+        cue_frames_visible: c.frames || '',
         cue_duration_measured_ms: c.onsetRaf != null
           ? r3(c.offsetRaf != null ? c.offsetRaf - c.onsetRaf : c.offsetNow - c.onsetNow) : '',
         cue_end_reason: c.onsetRaf == null ? (c.endReason === 'response_before_offset' ? 'response_before_onset' : (c.endReason || '')) : c.endReason,
@@ -767,6 +788,59 @@ $('clearBtn').addEventListener('click', () => {
   rows = []; persist(); updateStoredInfo(); renderSummary(); $('csvText').value = '';
   clearArmed = false; $('clearBtn').textContent = 'Clear all stored data';
 });
+
+/* ---------------- cue timing self-test ---------------- */
+// Flashes the cue 10x per duration (100/200/300 ms) with the same rAF show/hide rule as the task,
+// and reports measured durations by both clocks plus frame counts. Uses opacity 0.8 so the flash is easy to judge.
+function cueSelfTest() {
+  show('cuetest');
+  const disc = $('ctDisc');
+  const D = Math.min(window.innerWidth, window.innerHeight) * 0.35;
+  Object.assign(disc.style, { width: D + 'px', height: D + 'px', left: (window.innerWidth - D) / 2 + 'px', top: (window.innerHeight * 0.62 - D / 2) + 'px', opacity: 0.8 });
+  const durs = [100, 200, 300], reps = 10, gap = 700;
+  const results = { 100: [], 200: [], 300: [] };
+  let di = 0, ri = 0;
+  $('ctTable').innerHTML = ''; $('ctNote').textContent = '';
+  $('ctRun').disabled = true;
+  function next() {
+    if (ri >= reps) { ri = 0; di++; }
+    if (di >= durs.length) return finish();
+    const dur = durs[di];
+    $('ctInfo').textContent = `Flashing ${dur} ms cue (${ri + 1}/${reps})… watch the yellow disc.`;
+    const start = now() + gap;
+    const rec = { dur };
+    function loop(ts) {
+      if (rec.onR == null) {
+        if (now() >= start) { disc.style.visibility = 'visible'; rec.onR = ts; rec.onN = now(); rec.frames = 1; }
+        return requestAnimationFrame(loop);
+      }
+      const tn = now();
+      if (ts - rec.onR >= dur - 3 && tn - rec.onN >= dur - 3) {
+        disc.style.visibility = 'hidden'; rec.offR = ts; rec.offN = tn;
+        results[dur].push(rec); ri++; next();
+      } else { rec.frames++; requestAnimationFrame(loop); }
+    }
+    requestAnimationFrame(loop);
+  }
+  function finish() {
+    const med = a => { const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+    const f = v => v.toFixed(1);
+    let h = '<tr><th>Nominal</th><th>rAF median (min–max)</th><th>perf.now median</th><th>Frames</th></tr>';
+    for (const d of durs) {
+      const r = results[d].map(x => x.offR - x.onR), n = results[d].map(x => x.offN - x.onN), fr = results[d].map(x => x.frames);
+      h += `<tr><td>${d} ms</td><td>${f(med(r))} (${f(Math.min(...r))}–${f(Math.max(...r))})</td><td>${f(med(n))}</td><td>${med(fr)}</td></tr>`;
+    }
+    $('ctTable').innerHTML = h;
+    const mf = medianFrame();
+    $('ctInfo').textContent = 'Done.';
+    $('ctNote').textContent = `Median frame interval ≈ ${mf ? mf.toFixed(2) : '?'} ms (≈ ${mf ? Math.round(1000 / mf) : '?'} Hz). ${navigator.userAgent}`;
+    $('ctRun').disabled = false;
+  }
+  next();
+}
+$('cueTestBtn').addEventListener('click', cueSelfTest);
+$('ctRun').addEventListener('click', cueSelfTest);
+$('ctBack').addEventListener('click', () => show('setup'));
 
 syncSettingsUI();
 // expose for automated testing only
