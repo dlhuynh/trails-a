@@ -70,6 +70,9 @@
   .circ.wrong { border-color:#d00; box-shadow:0 0 0 3px rgba(220,0,0,.35); }
   #hud { position:absolute; left:calc(10px + env(safe-area-inset-left)); top:calc(6px + env(safe-area-inset-top)); font-size:13px; color:#888; pointer-events:none; font-variant-numeric:tabular-nums; }
   #exitBtn { position:absolute; z-index:10; right:calc(8px + env(safe-area-inset-right)); top:calc(4px + env(safe-area-inset-top)); padding:4px 10px; font-size:12px; border-radius:6px; background:#fff; color:#999; border:1px solid #ddd; }
+  #rotate .phone { width:60px; height:100px; border:4px solid #333; border-radius:12px; margin:0 auto 22px; animation:rot 2.2s ease-in-out infinite; }
+  @keyframes rot { 0%,25% { transform:rotate(0deg); } 60%,100% { transform:rotate(-90deg); } }
+  #rotOverlay { position:fixed; inset:0; z-index:20; background:#fff; display:none; align-items:center; justify-content:center; text-align:center; padding:20px; }
   #debugBox { position:absolute; left:0; top:0; border:1px dashed rgba(0,0,255,.25); pointer-events:none; display:none; }
 </style>
 </head>
@@ -145,6 +148,10 @@
     <div class="row"><label for="nTest">Test trials (25 items each)</label><input id="nTest" type="number" min="1" max="20" value="1" style="max-width:120px"></div>
     <div class="row"><label for="hudOpt">Progress counter</label>
       <div><label><input id="hudOpt" type="checkbox" checked> show progress counter during trials (uncheck for a clean screen)</label></div></div>
+    <div class="row"><label for="landOpt">Landscape</label>
+      <div><label><input id="landOpt" type="checkbox"> require landscape: ask the participant to rotate the device before each trial</label></div></div>
+    <div class="row"><label for="readyDelay">Delay after rotation (ms)</label>
+      <div><input id="readyDelay" type="number" min="0" max="10000" step="250" value="2000" style="max-width:120px"> <span class="note">stimulus appears only after the device has been steadily in landscape this long</span></div></div>
     <div class="row"><label for="fsOpt">Fullscreen</label>
       <div><label><input id="fsOpt" type="checkbox"> request fullscreen when starting (iPhone: use "Add to Home Screen" instead; see note below)</label></div></div>
   </fieldset>
@@ -206,9 +213,20 @@
   <div id="hud"></div>
   <button id="exitBtn">End session</button>
   <div id="debugBox"></div>
+  <div id="rotOverlay"><div><h1>Please turn your phone back sideways</h1><p>The task will continue when the phone is horizontal.</p></div></div>
   <div id="arena">
   </div>
   <div id="cue"></div>
+</section>
+
+<!-- ============ ROTATE GATE ============ -->
+<section id="rotate" class="screen">
+  <div class="bigmsg"><div class="box">
+    <div class="phone" id="rotPhone"></div>
+    <h1 id="rotTitle">Please turn your phone sideways</h1>
+    <p id="rotText">Hold it horizontally (landscape) with both hands. The task will begin automatically.</p>
+    <p class="note" id="rotHint">If the screen doesn't rotate, turn off Rotation Lock in Control Center.</p>
+  </div></div>
 </section>
 
 <!-- ============ CUE TIMING TEST ============ -->
@@ -311,6 +329,8 @@ const guess = guessDevice();
 $('deviceGuess').textContent = `Auto-detected guess: ${guess} (please confirm)`;
 const guessEl = document.querySelector(`input[name="device"][value="${guess}"]`);
 if (guessEl) guessEl.checked = true;
+$('landOpt').checked = guess === 'Smartphone';
+document.querySelectorAll('input[name="device"]').forEach(r => r.addEventListener('change', () => { $('landOpt').checked = radio('device') === 'Smartphone'; }));
 
 function syncSettingsUI() {
   const ap = +$('areaPct').value, ak = Math.sqrt(ap / 100);
@@ -345,7 +365,9 @@ function readSettings() {
     n_practice_items: Math.max(3, Math.min(25, Math.round(+$('nPracticeItems').value || 8))),
     n_test: Math.max(1, Math.min(20, Math.round(+$('nTest').value || 1))),
     fullscreen: $('fsOpt').checked,
-    show_hud: $('hudOpt').checked
+    show_hud: $('hudOpt').checked,
+    require_landscape: $('landOpt').checked,
+    ready_delay_ms: Math.max(0, +$('readyDelay').value || 0)
   };
 }
 
@@ -369,7 +391,7 @@ const COLUMNS = [
   'cue_shown','cue_target_number','cue_center_x','cue_center_y','cue_offset_from_target_px',
   'cue_scheduled_ts','cue_onset_raf_ts','cue_onset_now','cue_offset_raf_ts','cue_offset_now','cue_duration_measured_ms','cue_duration_measured_now_ms','cue_frames_visible','cue_end_reason',
   'cue_onset_relative_to_prev_tap_ms',
-  'median_frame_interval_ms','visibility_hidden_during_trial','resized_during_trial','wallclock_iso'
+  'median_frame_interval_ms','visibility_hidden_during_trial','resized_during_trial','orientation_required','orientation_at_stimulus','rotation_wait_ms','orientation_lost_during_trial','wallclock_iso'
 ];
 
 function csvEscape(v) {
@@ -540,6 +562,42 @@ function abortActiveCue(reason) {
 }
 
 /* ---------------- trial flow ---------------- */
+/* ---------------- landscape gate ---------------- */
+function isLandscape() { return window.innerWidth > window.innerHeight; }
+let gateToken = 0;
+// Before a trial: if landscape is required, wait until the device is landscape and the viewport has been
+// stable for ready_delay_ms, then start. Already-landscape devices start immediately (they just pressed Start).
+function gateThenStart(spec) {
+  const S = state.settings;
+  if (!S.require_landscape || isLandscape()) { spec._rotationWaitMs = S.require_landscape ? 0 : null; startTrial(spec); return; }
+  try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
+  const my = ++gateToken, t0 = now();
+  let stableSince = null, lastW = 0, lastH = 0;
+  $('rotTitle').textContent = 'Please turn your phone sideways';
+  $('rotText').textContent = 'Hold it horizontally (landscape) with both hands. The task will begin automatically.';
+  $('rotPhone').style.display = ''; $('rotHint').style.display = '';
+  show('rotate');
+  function tick() {
+    if (my !== gateToken) return;
+    const W = window.innerWidth, H = window.innerHeight;
+    if (W > H) {
+      if (stableSince == null || W !== lastW || H !== lastH) { stableSince = now(); lastW = W; lastH = H; }
+      const left = S.ready_delay_ms - (now() - stableSince);
+      $('rotPhone').style.display = 'none'; $('rotHint').style.display = 'none';
+      $('rotTitle').textContent = 'Get ready\u2026';
+      $('rotText').textContent = left > 0 ? `Starting in ${Math.ceil(left / 1000)}` : '';
+      if (left <= 0) { spec._rotationWaitMs = now() - t0; startTrial(spec); return; }
+    } else if (stableSince != null) {
+      stableSince = null;
+      $('rotTitle').textContent = 'Please turn your phone sideways';
+      $('rotText').textContent = 'Hold it horizontally (landscape) with both hands. The task will begin automatically.';
+      $('rotPhone').style.display = ''; $('rotHint').style.display = '';
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+
 function startTrial(spec) {
   const S = state.settings;
   const A = computeArena();
@@ -550,13 +608,15 @@ function startTrial(spec) {
     nextIdx: 0, errorsOnTarget: 0, responseIndex: 0,
     stimOnsetRaf: null, stimOnsetNow: null,
     prevCorrectTs: null, prevResponseTs: null,
-    cues: {}, activeCue: null, hiddenDuring: false, resized: false, pendingRows: []
+    cues: {}, activeCue: null, hiddenDuring: false, resized: false, pendingRows: [],
+    orientationAtStim: isLandscape() ? 'landscape' : 'portrait', rotationWaitMs: spec._rotationWaitMs, orientationLost: false
   };
   // clear old
   circleEls.forEach(e => e.remove()); circleEls = [];
   cueEl.style.visibility = 'hidden';
   arenaEl.style.visibility = 'hidden';
   $('task').classList.toggle('clean', !S.show_hud);
+  $('rotOverlay').style.display = 'none';
   show('task');
   // build DOM (hidden), then reveal inside a rAF callback and log its timestamp
   t.items.forEach((it, i) => {
@@ -586,6 +646,7 @@ function hitTest(x, y) {
 
 function onPointerDown(e) {
   if (!state.running || !state.trial) return;
+  if ($('rotOverlay').style.display === 'flex') return;   // device rotated away from landscape: taps ignored
   if (e.target === $('exitBtn')) return;
   if (!e.isPrimary) return;
   if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -679,6 +740,10 @@ function finalizeRows(t) {
     } else row.rt_minus_cue_ms = '';
     row.visibility_hidden_during_trial = t.hiddenDuring ? 1 : 0;
     row.resized_during_trial = t.resized ? 1 : 0;
+    row.orientation_required = state.settings.require_landscape ? 1 : 0;
+    row.orientation_at_stimulus = t.orientationAtStim || '';
+    row.rotation_wait_ms = t.rotationWaitMs != null ? r3(t.rotationWaitMs) : '';
+    row.orientation_lost_during_trial = t.orientationLost ? 1 : 0;
     delete row._cueIdx; delete row._trialRef;
   }
   t.pendingRows = [];
@@ -718,7 +783,7 @@ function nextInPlan() {
 }
 
 function endSession() {
-  state.running = false;
+  state.running = false; gateToken++; $('rotOverlay').style.display = 'none';
   if (state.trial && state.trial.pendingRows.length) { abortActiveCue('session_ended'); finalizeRows(state.trial); }
   state.trial = null;
   circleEls.forEach(e => e.remove()); circleEls = [];
@@ -759,6 +824,11 @@ let resizeTimer = null;
 window.addEventListener('resize', () => {
   if (!state.trial) { syncSettingsUI(); return; }
   if (state.running) state.trial.resized = true;
+  if (state.settings && state.settings.require_landscape) {
+    const lost = !isLandscape();
+    $('rotOverlay').style.display = lost ? 'flex' : 'none';
+    if (lost && state.running) state.trial.orientationLost = true;
+  }
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => { placeArena(); if (state.trial && state.trial.activeCue && state.trial.activeCue.status === 'on') positionCue(state.trial.activeCue); }, 50);
 });
@@ -797,10 +867,10 @@ $('instrStart').addEventListener('click', () => {
   };
   state.plan = buildPlan(S); state.planIdx = -1;
   // skip the "between" screen for the very first practice trial (instructions already shown)
-  if (state.plan[0] && state.plan[0].phase === 'practice') { state.planIdx = 0; startTrial(state.plan[0]); }
+  if (state.plan[0] && state.plan[0].phase === 'practice') { state.planIdx = 0; gateThenStart(state.plan[0]); }
   else nextInPlan();
 });
-$('betweenGo').addEventListener('click', () => startTrial(state.plan[state.planIdx]));
+$('betweenGo').addEventListener('click', () => gateThenStart(state.plan[state.planIdx]));
 $('exitBtn').addEventListener('click', () => { endSession(); });
 $('exitBtn').addEventListener('pointerdown', e => e.stopPropagation());
 
