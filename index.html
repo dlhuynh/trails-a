@@ -60,13 +60,15 @@
   /* Task screen */
   #task { touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; overflow:hidden; cursor:default; }
   #arena { position:absolute; }
-  #cue { position:absolute; border-radius:50%; pointer-events:none; visibility:hidden; background:rgb(255,196,0); will-change:visibility; }
+  /* Peripheral-dimming cue: full-screen overlay, fully transparent inside the clear region, smooth radial ramp to a translucent black outside. */
+  #cue { position:fixed; inset:0; pointer-events:none; visibility:hidden; z-index:5; }
+  #ctDim { position:fixed; inset:0; pointer-events:none; visibility:hidden; }
   .circ { position:absolute; border:2px solid #111; border-radius:50%; background:#fff; display:flex; align-items:center; justify-content:center;
           font-weight:600; color:#111; pointer-events:none; font-variant-numeric:tabular-nums; }
   .circ.done { background:#e4e4e4; color:#888; border-color:#999; }
   .circ.wrong { border-color:#d00; box-shadow:0 0 0 3px rgba(220,0,0,.35); }
   #hud { position:absolute; left:calc(10px + env(safe-area-inset-left)); top:calc(6px + env(safe-area-inset-top)); font-size:13px; color:#888; pointer-events:none; font-variant-numeric:tabular-nums; }
-  #exitBtn { position:absolute; right:calc(8px + env(safe-area-inset-right)); top:calc(4px + env(safe-area-inset-top)); padding:4px 10px; font-size:12px; border-radius:6px; background:#fff; color:#999; border:1px solid #ddd; }
+  #exitBtn { position:absolute; z-index:10; right:calc(8px + env(safe-area-inset-right)); top:calc(4px + env(safe-area-inset-top)); padding:4px 10px; font-size:12px; border-radius:6px; background:#fff; color:#999; border:1px solid #ddd; }
   #debugBox { position:absolute; left:0; top:0; border:1px dashed rgba(0,0,255,.25); pointer-events:none; display:none; }
 </style>
 </head>
@@ -115,12 +117,19 @@
           <label><input type="radio" name="cuedur" value="100"><span>100 ms</span></label>
           <label><input type="radio" name="cuedur" value="200" checked><span>200 ms</span></label>
           <label><input type="radio" name="cuedur" value="300"><span>300 ms</span></label>
+          <label><input type="radio" name="cuedur" value="400"><span>400 ms</span></label>
+          <label><input type="radio" name="cuedur" value="500"><span>500 ms</span></label>
         </div>
       </div>
-      <div class="row"><label for="cueDiam">Cue diameter</label>
-        <div><input id="cueDiam" type="range" min="1.5" max="8" step="0.25" value="4"><span class="val" id="cueDiamVal"></span></div></div>
-      <div class="row"><label for="cueOpac">Cue opacity</label>
-        <div><input id="cueOpac" type="range" min="0.05" max="0.8" step="0.05" value="0.3"><span class="val" id="cueOpacVal"></span></div></div>
+      <div class="row"><label for="cueDiam">Clear-region diameter</label>
+        <div><input id="cueDiam" type="range" min="3" max="14" step="0.5" value="7"><span class="val" id="cueDiamVal"></span></div></div>
+      <div class="row"><label for="cueOpac">Dimming intensity</label>
+        <div><input id="cueOpac" type="range" min="0.03" max="0.5" step="0.01" value="0.15"><span class="val" id="cueOpacVal"></span></div></div>
+      <div class="row"><label for="cueFeather">Edge softness</label>
+        <div><input id="cueFeather" type="range" min="0.1" max="1" step="0.05" value="0.5"><span class="val" id="cueFeatherVal"></span></div></div>
+      <div class="row"><label for="cueJitter">Centre jitter</label>
+        <div><input id="cueJitter" type="range" min="0" max="1" step="0.05" value="0.5"><span class="val" id="cueJitterVal"></span></div></div>
+      <div class="row"><span></span><span class="note">Everything inside the clear region is left untouched; only the area outside is darkened with a translucent black overlay that fades in smoothly. Jitter moves the region's centre randomly away from the target (0 = exactly centred), while always keeping the target fully inside the untouched zone.</span></div>
       <div class="row"><label for="cueDelay">Cue onset delay (ms)</label>
         <div><input id="cueDelay" type="number" min="0" max="2000" step="10" value="0" style="max-width:120px"> <span class="note">0 = first frame after the correct tap</span></div></div>
       <div class="row"><label for="cueFirst">Cue for item 1</label>
@@ -153,13 +162,13 @@
       <li><b>Clock.</b> All timestamps are <code>performance.now()</code>-timebase values (ms since page load, monotonic). Wall-clock ISO time is logged separately for reference only.</li>
       <li><b>Responses.</b> Captured on <code>pointerdown</code> (fires on touch contact / mouse press, before <code>click</code>). The primary RT timestamp is the event's own <code>event.timeStamp</code> (same timebase); <code>performance.now()</code> at handler entry is also logged. Their difference shows main-thread handling latency.</li>
       <li><b>Stimulus &amp; cue.</b> Circles and the cue are inserted / shown / hidden <i>inside</i> a <code>requestAnimationFrame</code> callback. The callback's timestamp (start of the frame that will paint the change) and <code>performance.now()</code> inside the callback are both logged. The change becomes physically visible at the next display refresh after that frame is composited — typically 1 frame (≈8–17 ms) later, plus display/panel latency the browser cannot observe.</li>
-      <li><b>Cue duration</b> is quantized to whole frames: the cue is hidden in the first frame whose rAF timestamp is ≥ (nominal − 3 ms) after onset. At 60 Hz, 100/200/300 ms ≈ 6/12/18 frames; at 120 Hz (ProMotion) ≈ 12/24/36. The <i>measured</i> duration (offset − onset rAF timestamps) is logged per cue — use it, not the nominal value, when correcting RTs. A dropped frame lengthens the cue.</li>
+      <li><b>Cue duration</b> is quantized to whole frames: the cue is hidden in the first frame where both the rAF timestamp and performance.now() are ≥ (nominal − 3 ms) after onset. Use the built-in “Test cue timing” to verify each device. At 60 Hz, 100/200/300/400/500 ms ≈ 6/12/18/24/30 frames; at 120 Hz (ProMotion) ≈ 12/24/36/48/60. The <i>measured</i> duration (offset − onset rAF timestamps) is logged per cue — use it, not the nominal value, when correcting RTs. A dropped frame lengthens the cue.</li>
       <li><b>Timer resolution.</b> Browsers coarsen timers for security: Safari/WebKit ≈1 ms, Firefox ≈1 ms (without cross-origin isolation), Chrome ≈0.1 ms. Event timestamps may also be coarsened.</li>
       <li><b>Input latency</b> from touch digitizer / USB polling / OS to the event (often 10–50 ms on touchscreens, 1–8 ms for mice) is <i>not</i> measurable in-browser and differs by device — this is a core reason device calibration is needed.</li>
       <li><b>Not controlled:</b> refresh rate, display latency, background tabs, power-saving throttling (Low Power Mode on iOS can cap rAF at 30 Hz), browser zoom. Avoid switching tabs during a trial; a <code>visibility_hidden_during_trial</code> flag is logged.</li>
       <li><b>Refresh estimate</b> (median rAF interval) is logged per row only as a diagnostic; it is never used to compute RTs.</li>
       <li><b>Hit area.</b> A tap counts on the nearest circle within max(1.15 × radius, 22 px) of its centre. Raw tap x/y and distance to the intended target are logged so you can re-score with stricter rules.</li>
-      <li><b>Layout.</b> Stimulus area = centered rectangle with an adjustable % of the viewport area (20–100 % in 10 % steps; each side × √%, e.g. 60 % → 77.5 % of width and height). Characteristic spacing s = √(area / 25); circle diameter = adjustable fraction × s (default 0.33 ≈ s/3); minimum centre-to-centre distance = 1.4 × diameter (no overlap). Positions are random per trial. Cue diameter is set in multiples of the circle diameter so it scales with the screen.</li>
+      <li><b>Layout.</b> Stimulus area = centered rectangle with an adjustable % of the viewport area (20–100 % in 10 % steps; each side × √%, e.g. 60 % → 77.5 % of width and height). Characteristic spacing s = √(area / 25); circle diameter = adjustable fraction × s (default 0.33 ≈ s/3); minimum centre-to-centre distance = 1.4 × diameter (no overlap). Positions are random per trial. Cue: peripheral dimming — a full-screen overlay that is fully transparent within the clear radius R (diameter set in multiples of the circle diameter), then ramps smoothly (smoothstep, 8 stops) to translucent black over a fade width F = softness × R. Items inside R are pixel-identical to the Original condition.</li>
     </ul>
   </details>
 </div>
@@ -172,7 +181,7 @@
     <p>You will see circles numbered <b>1</b> to <b>25</b> scattered on the screen.</p>
     <div class="demo"><span>1</span><span>2</span><span>3</span><span>…</span></div>
     <p>Tap (or click) the circles <b>in order</b> — 1, 2, 3, and so on — <b>as quickly and accurately as you can</b>.</p>
-    <p id="instrCue" style="display:none">A soft highlighted area will briefly flash near where the next number is. It does not show the exact number — you still need to find it.</p>
+    <p id="instrCue" style="display:none">The edges of the screen will briefly darken slightly, leaving the area around the next number unchanged. It does not show the exact number — you still need to find it.</p>
     <p>If you tap the wrong circle, it will flash red. Just find the correct one to continue.</p>
     <p class="note" id="instrPractice"></p>
     <div class="actions" style="justify-content:center">
@@ -197,13 +206,13 @@
   <button id="exitBtn">End session</button>
   <div id="debugBox"></div>
   <div id="arena">
-    <div id="cue"></div>
   </div>
+  <div id="cue"></div>
 </section>
 
 <!-- ============ CUE TIMING TEST ============ -->
 <section id="cuetest" class="screen">
-  <div id="ctDisc" style="position:absolute;border-radius:50%;background:rgb(255,196,0);visibility:hidden;pointer-events:none"></div>
+  <div id="ctDim"></div>
   <div class="panel center" style="position:relative">
     <h1>Cue timing test</h1>
     <p class="sub" id="ctInfo"></p>
@@ -306,8 +315,10 @@ function syncSettingsUI() {
   $('areaPctVal').textContent = `${ap}% of screen area  (≈ ${Math.round(ak * 100)}% × ${Math.round(ak * 100)}% of width × height)`;
   const A0 = computeArena(), s0 = Math.sqrt(A0.w * A0.h / 25), cf = +$('circDiam').value;
   $('circDiamVal').textContent = `${cf.toFixed(2)} × s  (≈ ${Math.round(cf * s0)} px on this screen now)`;
-  $('cueDiamVal').textContent = `${(+$('cueDiam').value).toFixed(2)} × circle diameter`;
-  $('cueOpacVal').textContent = (+$('cueOpac').value).toFixed(2);
+  $('cueDiamVal').textContent = `${(+$('cueDiam').value).toFixed(1)} × circle diameter  (≈ ${Math.round(+$('cueDiam').value * cf * s0)} px)`;
+  $('cueOpacVal').textContent = `${Math.round(+$('cueOpac').value * 100)}% black outside`;
+  $('cueFeatherVal').textContent = `fade width = ${(+$('cueFeather').value).toFixed(2)} × clear radius`;
+  $('cueJitterVal').textContent = (+$('cueJitter').value).toFixed(2);
   const ctrl = radio('cond') === 'Controlled';
   $('cueSettings').style.opacity = ctrl ? 1 : .45;
   $('cueSettings').querySelectorAll('input').forEach(i => i.disabled = !ctrl);
@@ -323,7 +334,9 @@ function readSettings() {
     stimulus_area_fraction: +$('areaPct').value / 100,
     circle_diameter_fraction: +$('circDiam').value,
     cue_diameter_factor: +$('cueDiam').value,
-    cue_opacity: +$('cueOpac').value,
+    cue_dim_alpha: +$('cueOpac').value,
+    cue_feather: +$('cueFeather').value,
+    cue_jitter: +$('cueJitter').value,
     cue_onset_delay_ms: Math.max(0, +$('cueDelay').value || 0),
     cue_first_item: $('cueFirst').checked,
     n_practice: Math.max(0, Math.min(5, Math.round(+$('nPractice').value || 0))),
@@ -344,7 +357,7 @@ updateStoredInfo();
 const COLUMNS = [
   'session_id','session_start_iso','device_category','browser','platform','user_agent','screen_w','screen_h','viewport_w','viewport_h','dpr',
   'max_touch_points','cross_origin_isolated','pointer_type',
-  'condition','cue_duration_ms_nominal','cue_diameter_factor','cue_diameter_px','cue_opacity','cue_onset_delay_ms','cue_first_item',
+  'condition','cue_duration_ms_nominal','cue_type','cue_diameter_factor','cue_diameter_px','cue_dim_alpha','cue_feather','cue_feather_px','cue_jitter','cue_onset_delay_ms','cue_first_item',
   'phase','trial_number','n_items','stimulus_area_pct','arena_w','arena_h','circle_diameter_fraction','circle_diameter_px',
   'response_index_in_trial','target_number','tapped_number','response_type','correct','errors_on_this_target',
   'tap_x','tap_y','target_x','target_y','tap_dist_to_target_px',
@@ -461,8 +474,8 @@ function newCue(targetIdx, refTs) {
   const S = state.settings, t = state.trial;
   const target = t.items[targetIdx];
   const cueD = S.cue_diameter_factor * t.d, cueR = cueD / 2;
-  // random offset so the cue is not centred on the target; target circle stays fully inside the cue
-  const maxOff = Math.max(0, cueR - t.r) * 0.7;
+  // random offset so the region is not centred exactly on the target; target circle stays fully inside the clear zone
+  const maxOff = Math.max(0, cueR - t.r) * S.cue_jitter;
   const ang = Math.random() * 2 * Math.PI, dist = Math.sqrt(Math.random()) * maxOff;
   return {
     targetIdx, target_number: targetIdx + 1,
@@ -475,7 +488,18 @@ function positionCue(c) {
   const t = state.trial, it = t.items[c.targetIdx];
   const cx = it.x + c.offNx * t.arena.w, cy = it.y + c.offNy * t.arena.h;
   c.cx = cx; c.cy = cy;
-  Object.assign(cueEl.style, { width: c.cueD + 'px', height: c.cueD + 'px', left: (cx - c.cueD / 2) + 'px', top: (cy - c.cueD / 2) + 'px', opacity: state.settings.cue_opacity });
+  const S = state.settings, R = c.cueD / 2, F = R * S.cue_feather;
+  const vx = t.arena.left + cx, vy = t.arena.top + cy;   // viewport coordinates
+  cueEl.style.background = dimGradient(vx, vy, R, F, S.cue_dim_alpha);
+}
+// transparent up to R, then a smooth (eased, multi-stop) ramp to full dimming at R + F
+function dimGradient(x, y, R, F, a) {
+  const stops = [`rgba(0,0,0,0) 0px`, `rgba(0,0,0,0) ${R}px`];
+  for (let k = 1; k <= 8; k++) {
+    const u = k / 8, e = u * u * (3 - 2 * u);            // smoothstep easing
+    stops.push(`rgba(0,0,0,${(a * e).toFixed(4)}) ${(R + F * u).toFixed(1)}px`);
+  }
+  return `radial-gradient(circle at ${x}px ${y}px, ${stops.join(', ')})`;
 }
 // One rAF loop per cue (a stale loop from an aborted cue exits immediately).
 // The cue is hidden only when BOTH clocks (rAF timestamp and performance.now) show
@@ -584,6 +608,7 @@ function onPointerDown(e) {
     phase: t.phase, trial_number: t.trial_number, n_items: t.n_items,
     arena_w: r3(t.arena.w), arena_h: r3(t.arena.h), circle_diameter_px: r3(t.d),
     cue_diameter_px: S.condition === 'Controlled' ? r3(S.cue_diameter_factor * t.d) : '',
+    cue_feather_px: S.condition === 'Controlled' ? r3(S.cue_diameter_factor * t.d / 2 * S.cue_feather) : '',
     viewport_w: window.innerWidth, viewport_h: window.innerHeight,
     response_index_in_trial: ++t.responseIndex,
     target_number: targetIdx + 1,
@@ -753,7 +778,10 @@ $('instrStart').addEventListener('click', () => {
     condition: S.condition,
     cue_duration_ms_nominal: S.condition === 'Controlled' ? S.cue_duration_ms : '',
     cue_diameter_factor: S.condition === 'Controlled' ? S.cue_diameter_factor : '',
-    cue_opacity: S.condition === 'Controlled' ? S.cue_opacity : '',
+    cue_type: S.condition === 'Controlled' ? 'peripheral_dimming' : '',
+    cue_dim_alpha: S.condition === 'Controlled' ? S.cue_dim_alpha : '',
+    cue_feather: S.condition === 'Controlled' ? S.cue_feather : '',
+    cue_jitter: S.condition === 'Controlled' ? S.cue_jitter : '',
     cue_onset_delay_ms: S.condition === 'Controlled' ? S.cue_onset_delay_ms : '',
     cue_first_item: S.condition === 'Controlled' ? (S.cue_first_item ? 1 : 0) : ''
   };
@@ -790,15 +818,15 @@ $('clearBtn').addEventListener('click', () => {
 });
 
 /* ---------------- cue timing self-test ---------------- */
-// Flashes the cue 10x per duration (100/200/300 ms) with the same rAF show/hide rule as the task,
-// and reports measured durations by both clocks plus frame counts. Uses opacity 0.8 so the flash is easy to judge.
+// Flashes the cue 10x per duration (100–500 ms) with the same rAF show/hide rule as the task,
+// and reports measured durations by both clocks plus frame counts. Uses 50% dimming so the flash is easy to judge.
 function cueSelfTest() {
   show('cuetest');
-  const disc = $('ctDisc');
-  const D = Math.min(window.innerWidth, window.innerHeight) * 0.35;
-  Object.assign(disc.style, { width: D + 'px', height: D + 'px', left: (window.innerWidth - D) / 2 + 'px', top: (window.innerHeight * 0.62 - D / 2) + 'px', opacity: 0.8 });
-  const durs = [100, 200, 300], reps = 10, gap = 700;
-  const results = { 100: [], 200: [], 300: [] };
+  const disc = $('ctDim');
+  const R = Math.min(window.innerWidth, window.innerHeight) * 0.2;
+  disc.style.background = dimGradient(window.innerWidth / 2, window.innerHeight * 0.62, R, R * 0.5, 0.5);
+  const durs = [100, 200, 300, 400, 500], reps = 10, gap = 700;
+  const results = {}; durs.forEach(d => results[d] = []);
   let di = 0, ri = 0;
   $('ctTable').innerHTML = ''; $('ctNote').textContent = '';
   $('ctRun').disabled = true;
@@ -806,7 +834,7 @@ function cueSelfTest() {
     if (ri >= reps) { ri = 0; di++; }
     if (di >= durs.length) return finish();
     const dur = durs[di];
-    $('ctInfo').textContent = `Flashing ${dur} ms cue (${ri + 1}/${reps})… watch the yellow disc.`;
+    $('ctInfo').textContent = `Flashing ${dur} ms cue (${ri + 1}/${reps})\u2026 watch the screen edges darken (shown at 50% for visibility).`;
     const start = now() + gap;
     const rec = { dur };
     function loop(ts) {
