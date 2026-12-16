@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Trails A Spatial-Cue Calibration</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Trails A">
+<meta name="theme-color" content="#ffffff">
+<style>
+  :root { --ink:#111; --muted:#666; --line:#ddd; --accent:#1f5fbf; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:#fff; color:var(--ink);
+    font:16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  body { overscroll-behavior:none; }
+  .screen { display:none; position:fixed; inset:0; overflow:auto; }
+  .screen.active { display:block; }
+  .panel { max-width:760px; margin:0 auto; padding:calc(24px + env(safe-area-inset-top)) 20px 48px; }
+  #task.clean #hud { display:none; }
+  #task.clean #exitBtn { opacity:.18; }
+  h1 { font-size:1.45rem; margin:0 0 4px; }
+  h2 { font-size:1.1rem; margin:22px 0 8px; }
+  p.sub { color:var(--muted); margin:0 0 16px; }
+  fieldset { border:1px solid var(--line); border-radius:10px; padding:12px 16px 14px; margin:0 0 14px; }
+  legend { font-weight:600; padding:0 6px; }
+  .row { display:grid; grid-template-columns: 190px 1fr; gap:8px 14px; align-items:center; margin:8px 0; }
+  .row label { color:#333; }
+  .row .val { font-variant-numeric:tabular-nums; color:var(--muted); font-size:.9rem; margin-left:8px; }
+  input[type=text], input[type=number], select { font:inherit; padding:8px 10px; border:1px solid #bbb; border-radius:8px; width:100%; max-width:320px; background:#fff; }
+  input[type=range] { width:min(260px, 60%); vertical-align:middle; }
+  .seg { display:inline-flex; border:1px solid #bbb; border-radius:8px; overflow:hidden; flex-wrap:wrap; }
+  .seg label { padding:7px 12px; cursor:pointer; border-right:1px solid #ddd; user-select:none; }
+  .seg label:last-child { border-right:0; }
+  .seg input { display:none; }
+  .seg input:checked + span { font-weight:600; color:var(--accent); }
+  .seg label:has(input:checked) { background:#eef3fc; }
+  button { font:inherit; padding:11px 20px; border-radius:10px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; touch-action:manipulation; }
+  button.secondary { background:#fff; color:var(--accent); }
+  button:disabled { opacity:.45; cursor:default; }
+  .actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:18px; }
+  .note { font-size:.88rem; color:var(--muted); }
+  .err { color:#b00020; font-size:.9rem; min-height:1.2em; }
+  details { border:1px solid var(--line); border-radius:10px; padding:10px 16px; margin:14px 0; }
+  details summary { cursor:pointer; font-weight:600; }
+  details li { margin:5px 0; font-size:.92rem; }
+  code { background:#f3f3f3; padding:1px 4px; border-radius:4px; font-size:.88em; }
+  .center { text-align:center; }
+  .bigmsg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:20px; }
+  .bigmsg .box { max-width:560px; text-align:center; }
+  .bigmsg h1 { font-size:1.6rem; margin-bottom:10px; }
+  .demo { display:flex; gap:14px; justify-content:center; margin:18px 0; }
+  .demo span { width:44px; height:44px; border:2px solid #111; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:600; }
+  textarea { width:100%; height:160px; font:12px/1.3 ui-monospace, Menlo, monospace; }
+  table.sum { border-collapse:collapse; margin:10px auto; font-variant-numeric:tabular-nums; }
+  table.sum td, table.sum th { border-bottom:1px solid #eee; padding:4px 10px; text-align:right; font-size:.92rem; }
+  table.sum th:first-child, table.sum td:first-child { text-align:left; }
+
+  /* Task screen */
+  #task { touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; overflow:hidden; cursor:default; }
+  #arena { position:absolute; }
+  #cue { position:absolute; border-radius:50%; pointer-events:none; visibility:hidden; background:rgb(255,196,0); will-change:visibility; }
+  .circ { position:absolute; border:2px solid #111; border-radius:50%; background:#fff; display:flex; align-items:center; justify-content:center;
+          font-weight:600; color:#111; pointer-events:none; font-variant-numeric:tabular-nums; }
+  .circ.done { background:#e4e4e4; color:#888; border-color:#999; }
+  .circ.wrong { border-color:#d00; box-shadow:0 0 0 3px rgba(220,0,0,.35); }
+  #hud { position:absolute; left:calc(10px + env(safe-area-inset-left)); top:calc(6px + env(safe-area-inset-top)); font-size:13px; color:#888; pointer-events:none; font-variant-numeric:tabular-nums; }
+  #exitBtn { position:absolute; right:calc(8px + env(safe-area-inset-right)); top:calc(4px + env(safe-area-inset-top)); padding:4px 10px; font-size:12px; border-radius:6px; background:#fff; color:#999; border:1px solid #ddd; }
+  #debugBox { position:absolute; left:0; top:0; border:1px dashed rgba(0,0,255,.25); pointer-events:none; display:none; }
+</style>
+</head>
+<body>
+
+<!-- ============ SETUP SCREEN ============ -->
+<section id="setup" class="screen active">
+<div class="panel">
+  <h1>Trails A · Spatial-Cue Device Calibration</h1>
+  <p class="sub">Prototype v1 · Configure the session, then start. All data stay in this browser until you export.</p>
+
+  <fieldset>
+    <legend>Session</legend>
+    <div class="row"><label for="pid">Participant / session ID</label><input id="pid" type="text" autocomplete="off" placeholder="e.g. P001-S1"></div>
+    <div class="row"><label>Device category</label>
+      <div class="seg" id="deviceSeg">
+        <label><input type="radio" name="device" value="Tablet"><span>Tablet</span></label>
+        <label><input type="radio" name="device" value="Smartphone"><span>Smartphone</span></label>
+        <label><input type="radio" name="device" value="Computer"><span>Computer</span></label>
+      </div>
+    </div>
+    <div class="row"><span></span><span class="note" id="deviceGuess"></span></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Stimulus</legend>
+    <div class="row"><label for="areaPct">Stimulus area</label>
+      <div><input id="areaPct" type="range" min="20" max="100" step="10" value="60"><span class="val" id="areaPctVal"></span></div></div>
+    <div class="row"><span></span><span class="note">Centered rectangle with this % of the full screen area (same aspect ratio as the screen; each side × √%). Invisible to the participant.</span></div>
+    <div class="row"><label for="circDiam">Circle diameter</label>
+      <div><input id="circDiam" type="range" min="0.15" max="0.45" step="0.01" value="0.33"><span class="val" id="circDiamVal"></span></div></div>
+    <div class="row"><span></span><span class="note">Fraction of the characteristic spacing s = √(stimulus area ÷ 25). 0.33 ≈ ⅓ of the average distance. Scales with the screen.</span></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Condition &amp; cue</legend>
+    <div class="row"><label>Condition</label>
+      <div class="seg">
+        <label><input type="radio" name="cond" value="Original" checked><span>Original</span></label>
+        <label><input type="radio" name="cond" value="Controlled"><span>Controlled (cue)</span></label>
+      </div>
+    </div>
+    <div id="cueSettings">
+      <div class="row"><label>Cue duration</label>
+        <div class="seg">
+          <label><input type="radio" name="cuedur" value="100"><span>100 ms</span></label>
+          <label><input type="radio" name="cuedur" value="200" checked><span>200 ms</span></label>
+          <label><input type="radio" name="cuedur" value="300"><span>300 ms</span></label>
+        </div>
+      </div>
+      <div class="row"><label for="cueDiam">Cue diameter</label>
+        <div><input id="cueDiam" type="range" min="1.5" max="8" step="0.25" value="4"><span class="val" id="cueDiamVal"></span></div></div>
+      <div class="row"><label for="cueOpac">Cue opacity</label>
+        <div><input id="cueOpac" type="range" min="0.05" max="0.8" step="0.05" value="0.3"><span class="val" id="cueOpacVal"></span></div></div>
+      <div class="row"><label for="cueDelay">Cue onset delay (ms)</label>
+        <div><input id="cueDelay" type="number" min="0" max="2000" step="10" value="0" style="max-width:120px"> <span class="note">0 = first frame after the correct tap</span></div></div>
+      <div class="row"><label for="cueFirst">Cue for item 1</label>
+        <div><label><input id="cueFirst" type="checkbox" checked> show cue for target 1 (timed from stimulus onset)</label></div></div>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Session structure</legend>
+    <div class="row"><label for="nPractice">Practice trials</label><input id="nPractice" type="number" min="0" max="5" value="1" style="max-width:120px"></div>
+    <div class="row"><label for="nPracticeItems">Items per practice trial</label><input id="nPracticeItems" type="number" min="3" max="25" value="8" style="max-width:120px"></div>
+    <div class="row"><label for="nTest">Test trials (25 items each)</label><input id="nTest" type="number" min="1" max="20" value="1" style="max-width:120px"></div>
+    <div class="row"><label for="hudOpt">Progress counter</label>
+      <div><label><input id="hudOpt" type="checkbox" checked> show progress counter during trials (uncheck for a clean screen)</label></div></div>
+    <div class="row"><label for="fsOpt">Fullscreen</label>
+      <div><label><input id="fsOpt" type="checkbox"> request fullscreen when starting (iPhone: use "Add to Home Screen" instead; see note below)</label></div></div>
+  </fieldset>
+
+  <div class="err" id="setupErr"></div>
+  <div class="actions">
+    <button id="toInstr">Continue to instructions</button>
+    <button class="secondary" id="exportBtnSetup">Export stored data (CSV)</button>
+    <span class="note" id="storedInfo" style="align-self:center"></span>
+  </div>
+
+  <details>
+    <summary>Timing method &amp; browser timing limitations</summary>
+    <ul>
+      <li><b>Clock.</b> All timestamps are <code>performance.now()</code>-timebase values (ms since page load, monotonic). Wall-clock ISO time is logged separately for reference only.</li>
+      <li><b>Responses.</b> Captured on <code>pointerdown</code> (fires on touch contact / mouse press, before <code>click</code>). The primary RT timestamp is the event's own <code>event.timeStamp</code> (same timebase); <code>performance.now()</code> at handler entry is also logged. Their difference shows main-thread handling latency.</li>
+      <li><b>Stimulus &amp; cue.</b> Circles and the cue are inserted / shown / hidden <i>inside</i> a <code>requestAnimationFrame</code> callback. The callback's timestamp (start of the frame that will paint the change) and <code>performance.now()</code> inside the callback are both logged. The change becomes physically visible at the next display refresh after that frame is composited — typically 1 frame (≈8–17 ms) later, plus display/panel latency the browser cannot observe.</li>
+      <li><b>Cue duration</b> is quantized to whole frames: the cue is hidden in the first frame whose rAF timestamp is ≥ (nominal − 3 ms) after onset. At 60 Hz, 100/200/300 ms ≈ 6/12/18 frames; at 120 Hz (ProMotion) ≈ 12/24/36. The <i>measured</i> duration (offset − onset rAF timestamps) is logged per cue — use it, not the nominal value, when correcting RTs. A dropped frame lengthens the cue.</li>
+      <li><b>Timer resolution.</b> Browsers coarsen timers for security: Safari/WebKit ≈1 ms, Firefox ≈1 ms (without cross-origin isolation), Chrome ≈0.1 ms. Event timestamps may also be coarsened.</li>
+      <li><b>Input latency</b> from touch digitizer / USB polling / OS to the event (often 10–50 ms on touchscreens, 1–8 ms for mice) is <i>not</i> measurable in-browser and differs by device — this is a core reason device calibration is needed.</li>
+      <li><b>Not controlled:</b> refresh rate, display latency, background tabs, power-saving throttling (Low Power Mode on iOS can cap rAF at 30 Hz), browser zoom. Avoid switching tabs during a trial; a <code>visibility_hidden_during_trial</code> flag is logged.</li>
+      <li><b>Refresh estimate</b> (median rAF interval) is logged per row only as a diagnostic; it is never used to compute RTs.</li>
+      <li><b>Hit area.</b> A tap counts on the nearest circle within max(1.15 × radius, 22 px) of its centre. Raw tap x/y and distance to the intended target are logged so you can re-score with stricter rules.</li>
+      <li><b>Layout.</b> Stimulus area = centered rectangle with an adjustable % of the viewport area (20–100 % in 10 % steps; each side × √%, e.g. 60 % → 77.5 % of width and height). Characteristic spacing s = √(area / 25); circle diameter = adjustable fraction × s (default 0.33 ≈ s/3); minimum centre-to-centre distance = 1.4 × diameter (no overlap). Positions are random per trial. Cue diameter is set in multiples of the circle diameter so it scales with the screen.</li>
+    </ul>
+  </details>
+</div>
+</section>
+
+<!-- ============ INSTRUCTIONS ============ -->
+<section id="instr" class="screen">
+  <div class="bigmsg"><div class="box">
+    <h1>Instructions</h1>
+    <p>You will see circles numbered <b>1</b> to <b>25</b> scattered on the screen.</p>
+    <div class="demo"><span>1</span><span>2</span><span>3</span><span>…</span></div>
+    <p>Tap (or click) the circles <b>in order</b> — 1, 2, 3, and so on — <b>as quickly and accurately as you can</b>.</p>
+    <p id="instrCue" style="display:none">A soft highlighted area will briefly flash near where the next number is. It does not show the exact number — you still need to find it.</p>
+    <p>If you tap the wrong circle, it will flash red. Just find the correct one to continue.</p>
+    <p class="note" id="instrPractice"></p>
+    <div class="actions" style="justify-content:center">
+      <button id="instrStart">Start practice</button>
+      <button class="secondary" id="instrBack">Back to settings</button>
+    </div>
+  </div></div>
+</section>
+
+<!-- ============ BETWEEN TRIALS ============ -->
+<section id="between" class="screen">
+  <div class="bigmsg"><div class="box">
+    <h1 id="betweenTitle">Ready</h1>
+    <p id="betweenText"></p>
+    <div class="actions" style="justify-content:center"><button id="betweenGo">Start</button></div>
+  </div></div>
+</section>
+
+<!-- ============ TASK ============ -->
+<section id="task" class="screen">
+  <div id="hud"></div>
+  <button id="exitBtn">End session</button>
+  <div id="debugBox"></div>
+  <div id="arena">
+    <div id="cue"></div>
+  </div>
+</section>
+
+<!-- ============ DONE ============ -->
+<section id="done" class="screen">
+<div class="panel center">
+  <h1>Session complete</h1>
+  <p class="sub">Thank you! Hand the device back to the experimenter.</p>
+  <table class="sum" id="sumTable"></table>
+  <div class="actions" style="justify-content:center">
+    <button id="exportBtn">Download CSV</button>
+    <button id="shareBtn" style="display:none">Share / Save CSV…</button>
+    <button class="secondary" id="copyBtn">Copy CSV to clipboard</button>
+    <button class="secondary" id="showBtn">Show CSV text</button>
+    <button class="secondary" id="newBtn">New session</button>
+  </div>
+  <p class="note" id="exportMsg"></p>
+  <textarea id="csvText" style="display:none" readonly></textarea>
+  <div class="actions" style="justify-content:center">
+    <button class="secondary" id="clearBtn" style="border-color:#b00020;color:#b00020">Clear all stored data</button>
+  </div>
+</div>
+</section>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------------- utilities ---------------- */
+const $ = id => document.getElementById(id);
+const now = () => performance.now();
+const r3 = v => (v == null || Number.isNaN(v)) ? '' : Math.round(v * 1000) / 1000;
+const STORE_KEY = 'trailsCueCalib_rows_v1';
+
+function show(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
+}
+function radio(name) { const el = document.querySelector(`input[name="${name}"]:checked`); return el ? el.value : null; }
+
+/* ---------------- refresh diagnostic (never used for RT) ---------------- */
+const frameIntervals = [];
+let lastFrameTs = null;
+function frameMonitor(ts) {
+  if (lastFrameTs != null) { frameIntervals.push(ts - lastFrameTs); if (frameIntervals.length > 120) frameIntervals.shift(); }
+  lastFrameTs = ts;
+  requestAnimationFrame(frameMonitor);
+}
+requestAnimationFrame(frameMonitor);
+function medianFrame() {
+  if (!frameIntervals.length) return null;
+  const a = frameIntervals.slice().sort((x, y) => x - y); return a[Math.floor(a.length / 2)];
+}
+
+/* ---------------- environment info ---------------- */
+function guessDevice() {
+  const ua = navigator.userAgent;
+  const touch = navigator.maxTouchPoints > 0;
+  const minSide = Math.min(screen.width, screen.height);
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && touch)) return 'Tablet';
+  if (/Mobi|iPhone|Android.*Mobile/.test(ua)) return 'Smartphone';
+  if (/Android/.test(ua) || (touch && minSide >= 600 && !/Windows|Mac/.test(ua))) return 'Tablet';
+  if (touch && minSide < 600) return 'Smartphone';
+  return 'Computer';
+}
+function browserInfo() {
+  const ua = navigator.userAgent;
+  let b = 'Other';
+  if (/Edg\//.test(ua)) b = 'Edge ' + (ua.match(/Edg\/([\d.]+)/) || [])[1];
+  else if (/CriOS\//.test(ua)) b = 'Chrome-iOS ' + (ua.match(/CriOS\/([\d.]+)/) || [])[1];
+  else if (/FxiOS\//.test(ua)) b = 'Firefox-iOS ' + (ua.match(/FxiOS\/([\d.]+)/) || [])[1];
+  else if (/Firefox\//.test(ua)) b = 'Firefox ' + (ua.match(/Firefox\/([\d.]+)/) || [])[1];
+  else if (/Chrome\//.test(ua)) b = 'Chrome ' + (ua.match(/Chrome\/([\d.]+)/) || [])[1];
+  else if (/Safari\//.test(ua)) b = 'Safari ' + ((ua.match(/Version\/([\d.]+)/) || [])[1] || '');
+  return {
+    browser: b, user_agent: ua,
+    platform: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '',
+    screen_w: screen.width, screen_h: screen.height, dpr: window.devicePixelRatio,
+    max_touch_points: navigator.maxTouchPoints || 0,
+    cross_origin_isolated: !!window.crossOriginIsolated
+  };
+}
+
+/* ---------------- settings UI ---------------- */
+const guess = guessDevice();
+$('deviceGuess').textContent = `Auto-detected guess: ${guess} (please confirm)`;
+const guessEl = document.querySelector(`input[name="device"][value="${guess}"]`);
+if (guessEl) guessEl.checked = true;
+
+function syncSettingsUI() {
+  const ap = +$('areaPct').value, ak = Math.sqrt(ap / 100);
+  $('areaPctVal').textContent = `${ap}% of screen area  (≈ ${Math.round(ak * 100)}% × ${Math.round(ak * 100)}% of width × height)`;
+  const A0 = computeArena(), s0 = Math.sqrt(A0.w * A0.h / 25), cf = +$('circDiam').value;
+  $('circDiamVal').textContent = `${cf.toFixed(2)} × s  (≈ ${Math.round(cf * s0)} px on this screen now)`;
+  $('cueDiamVal').textContent = `${(+$('cueDiam').value).toFixed(2)} × circle diameter`;
+  $('cueOpacVal').textContent = (+$('cueOpac').value).toFixed(2);
+  const ctrl = radio('cond') === 'Controlled';
+  $('cueSettings').style.opacity = ctrl ? 1 : .45;
+  $('cueSettings').querySelectorAll('input').forEach(i => i.disabled = !ctrl);
+}
+document.querySelectorAll('#setup input').forEach(i => i.addEventListener('input', syncSettingsUI));
+
+function readSettings() {
+  return {
+    session_id: $('pid').value.trim(),
+    device_category: radio('device'),
+    condition: radio('cond'),
+    cue_duration_ms: +radio('cuedur'),
+    stimulus_area_fraction: +$('areaPct').value / 100,
+    circle_diameter_fraction: +$('circDiam').value,
+    cue_diameter_factor: +$('cueDiam').value,
+    cue_opacity: +$('cueOpac').value,
+    cue_onset_delay_ms: Math.max(0, +$('cueDelay').value || 0),
+    cue_first_item: $('cueFirst').checked,
+    n_practice: Math.max(0, Math.min(5, Math.round(+$('nPractice').value || 0))),
+    n_practice_items: Math.max(3, Math.min(25, Math.round(+$('nPracticeItems').value || 8))),
+    n_test: Math.max(1, Math.min(20, Math.round(+$('nTest').value || 1))),
+    fullscreen: $('fsOpt').checked,
+    show_hud: $('hudOpt').checked
+  };
+}
+
+/* ---------------- data store ---------------- */
+let rows = [];
+try { rows = JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch (e) { rows = []; }
+function persist() { try { localStorage.setItem(STORE_KEY, JSON.stringify(rows)); } catch (e) { /* storage unavailable: memory only */ } }
+function updateStoredInfo() { $('storedInfo').textContent = rows.length ? `${rows.length} rows stored` : ''; }
+updateStoredInfo();
+
+const COLUMNS = [
+  'session_id','session_start_iso','device_category','browser','platform','user_agent','screen_w','screen_h','viewport_w','viewport_h','dpr',
+  'max_touch_points','cross_origin_isolated','pointer_type',
+  'condition','cue_duration_ms_nominal','cue_diameter_factor','cue_diameter_px','cue_opacity','cue_onset_delay_ms','cue_first_item',
+  'phase','trial_number','n_items','stimulus_area_pct','arena_w','arena_h','circle_diameter_fraction','circle_diameter_px',
+  'response_index_in_trial','target_number','tapped_number','response_type','correct','errors_on_this_target',
+  'tap_x','tap_y','target_x','target_y','tap_dist_to_target_px',
+  'stimulus_onset_raf_ts','stimulus_onset_now',
+  'response_event_ts','response_handler_now','response_ts_source',
+  'prev_correct_ref_ts','rt_ms','rt_from_prev_response_ms',
+  'cue_shown','cue_target_number','cue_center_x','cue_center_y','cue_offset_from_target_px',
+  'cue_scheduled_ts','cue_onset_raf_ts','cue_onset_now','cue_offset_raf_ts','cue_offset_now','cue_duration_measured_ms','cue_end_reason',
+  'cue_onset_relative_to_prev_tap_ms',
+  'median_frame_interval_ms','visibility_hidden_during_trial','resized_during_trial','wallclock_iso'
+];
+
+function csvEscape(v) {
+  if (v == null) return '';
+  const s = String(v);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function buildCSV() {
+  const lines = [COLUMNS.join(',')];
+  for (const r of rows) lines.push(COLUMNS.map(c => csvEscape(r[c])).join(','));
+  return lines.join('\r\n');
+}
+function csvFilename() {
+  const sid = (state.settings && state.settings.session_id) || (rows[rows.length - 1] || {}).session_id || 'session';
+  const d = new Date(); const pad = n => String(n).padStart(2, '0');
+  return `trailsA_${sid.replace(/[^\w-]+/g, '_')}_${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.csv`;
+}
+function exportCSV(msgEl) {
+  if (!rows.length) { if (msgEl) msgEl.textContent = 'No data to export.'; return; }
+  const csv = buildCSV();
+  try {
+    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = csvFilename(); a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1500);
+    if (msgEl) msgEl.textContent = `Download started (${rows.length} rows). If nothing downloaded (some embedded viewers block downloads), use "Copy CSV" or "Show CSV text".`;
+  } catch (e) {
+    if (msgEl) msgEl.textContent = 'Download blocked: ' + e.message + ' — use Copy or Show CSV.';
+  }
+}
+
+/* ---------------- layout ---------------- */
+function computeArena() {
+  const W = window.innerWidth, H = window.innerHeight;
+  const frac = (state.trial && state.settings) ? state.settings.stimulus_area_fraction : (+$('areaPct').value / 100);
+  const k = Math.sqrt(frac);
+  const aw = W * k, ah = H * k;
+  return { left: (W - aw) / 2, top: (H - ah) / 2, w: aw, h: ah };
+}
+function generateLayout(nItems, arena) {
+  const s = Math.sqrt(arena.w * arena.h / 25);   // characteristic spacing for 25 items
+  const d = s * state.settings.circle_diameter_fraction, r = d / 2;
+  let minDist = 1.4 * d;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const pts = [];
+    let ok = true;
+    for (let i = 0; i < nItems && ok; i++) {
+      let placed = false;
+      for (let t = 0; t < 3000; t++) {
+        const x = r + 2 + Math.random() * (arena.w - 2 * r - 4);
+        const y = r + 2 + Math.random() * (arena.h - 2 * r - 4);
+        if (pts.every(p => Math.hypot(p.x - x, p.y - y) >= minDist)) { pts.push({ x, y }); placed = true; break; }
+      }
+      ok = placed;
+    }
+    if (ok) return { d, r, pts: pts.map(p => ({ nx: p.x / arena.w, ny: p.y / arena.h })), minDist };
+    if (attempt % 20 === 19) minDist = Math.max(minDist * 0.95, 1.05 * d);  // never allow overlap
+  }
+  throw new Error('Layout generation failed');
+}
+
+/* ---------------- experiment state ---------------- */
+const state = {
+  settings: null, env: null, sessionStartIso: null,
+  plan: [], planIdx: -1,
+  trial: null, running: false
+};
+
+function buildPlan(s) {
+  const p = [];
+  for (let i = 0; i < s.n_practice; i++) p.push({ phase: 'practice', trial_number: i + 1, n_items: s.n_practice_items });
+  for (let i = 0; i < s.n_test; i++) p.push({ phase: 'test', trial_number: i + 1, n_items: 25 });
+  return p;
+}
+
+/* ---------------- task rendering ---------------- */
+const arenaEl = $('arena'), cueEl = $('cue'), hudEl = $('hud');
+let circleEls = [];
+
+function placeArena() {
+  const t = state.trial; if (!t) return;
+  const A = computeArena();
+  t.arena = A;
+  const s = Math.sqrt(A.w * A.h / 25);
+  t.d = s * state.settings.circle_diameter_fraction; t.r = t.d / 2;
+  Object.assign(arenaEl.style, { left: A.left + 'px', top: A.top + 'px', width: A.w + 'px', height: A.h + 'px' });
+  const fs = Math.max(10, t.d * 0.48);
+  t.items.forEach((it, i) => {
+    it.x = it.nx * A.w; it.y = it.ny * A.h;
+    const el = circleEls[i];
+    if (el) Object.assign(el.style, { width: t.d + 'px', height: t.d + 'px', left: (it.x - t.r) + 'px', top: (it.y - t.r) + 'px', fontSize: fs + 'px' });
+  });
+}
+function updateHUD() {
+  const t = state.trial; if (!t) return;
+  const label = t.phase === 'practice' ? `Practice ${t.trial_number}/${state.settings.n_practice}` : `Trial ${t.trial_number}/${state.settings.n_test}`;
+  hudEl.textContent = `${label} · ${t.nextIdx}/${t.n_items}`;
+}
+
+/* ---------------- cue scheduling (rAF) ---------------- */
+function newCue(targetIdx, refTs) {
+  const S = state.settings, t = state.trial;
+  const target = t.items[targetIdx];
+  const cueD = S.cue_diameter_factor * t.d, cueR = cueD / 2;
+  // random offset so the cue is not centred on the target; target circle stays fully inside the cue
+  const maxOff = Math.max(0, cueR - t.r) * 0.7;
+  const ang = Math.random() * 2 * Math.PI, dist = Math.sqrt(Math.random()) * maxOff;
+  return {
+    targetIdx, target_number: targetIdx + 1,
+    offNx: (Math.cos(ang) * dist) / t.arena.w, offNy: (Math.sin(ang) * dist) / t.arena.h, offPx: dist,
+    cueD, refTs, scheduledTs: refTs + S.cue_onset_delay_ms,
+    status: 'pending', onsetRaf: null, onsetNow: null, offsetRaf: null, offsetNow: null, endReason: null
+  };
+}
+function positionCue(c) {
+  const t = state.trial, it = t.items[c.targetIdx];
+  const cx = it.x + c.offNx * t.arena.w, cy = it.y + c.offNy * t.arena.h;
+  c.cx = cx; c.cy = cy;
+  Object.assign(cueEl.style, { width: c.cueD + 'px', height: c.cueD + 'px', left: (cx - c.cueD / 2) + 'px', top: (cy - c.cueD / 2) + 'px', opacity: state.settings.cue_opacity });
+}
+function cueLoop(ts) {
+  const t = state.trial; if (!t || !state.running) return;
+  const c = t.activeCue; if (!c) return;
+  const S = state.settings;
+  if (c.status === 'pending') {
+    if (now() >= c.scheduledTs) {
+      positionCue(c);
+      cueEl.style.visibility = 'visible';
+      c.onsetRaf = ts; c.onsetNow = now(); c.status = 'on';
+    }
+    requestAnimationFrame(cueLoop);
+  } else if (c.status === 'on') {
+    if (ts - c.onsetRaf >= S.cue_duration_ms - 3) {
+      cueEl.style.visibility = 'hidden';
+      c.offsetRaf = ts; c.offsetNow = now(); c.status = 'done'; c.endReason = 'completed';
+    } else requestAnimationFrame(cueLoop);
+  }
+}
+function startCue(targetIdx, refTs) {
+  const t = state.trial;
+  const c = newCue(targetIdx, refTs);
+  t.cues[targetIdx] = c; t.activeCue = c;
+  requestAnimationFrame(cueLoop);
+}
+function abortActiveCue(reason) {
+  const t = state.trial; const c = t && t.activeCue;
+  if (c && c.status !== 'done') {
+    if (c.status === 'on') { cueEl.style.visibility = 'hidden'; c.offsetNow = now(); c.offsetRaf = null; }
+    c.status = 'done'; c.endReason = reason;
+  }
+  if (t) t.activeCue = null;
+}
+
+/* ---------------- trial flow ---------------- */
+function startTrial(spec) {
+  const S = state.settings;
+  const A = computeArena();
+  const L = generateLayout(spec.n_items, A);
+  const t = state.trial = {
+    ...spec, arena: A, d: L.d, r: L.r,
+    items: L.pts.map(p => ({ nx: p.nx, ny: p.ny })),
+    nextIdx: 0, errorsOnTarget: 0, responseIndex: 0,
+    stimOnsetRaf: null, stimOnsetNow: null,
+    prevCorrectTs: null, prevResponseTs: null,
+    cues: {}, activeCue: null, hiddenDuring: false, resized: false, pendingRows: []
+  };
+  // clear old
+  circleEls.forEach(e => e.remove()); circleEls = [];
+  cueEl.style.visibility = 'hidden';
+  arenaEl.style.visibility = 'hidden';
+  $('task').classList.toggle('clean', !S.show_hud);
+  show('task');
+  // build DOM (hidden), then reveal inside a rAF callback and log its timestamp
+  t.items.forEach((it, i) => {
+    const el = document.createElement('div');
+    el.className = 'circ'; el.textContent = i + 1;
+    arenaEl.appendChild(el); circleEls.push(el);
+  });
+  placeArena(); updateHUD();
+  requestAnimationFrame(() => {            // let layout settle one frame
+    requestAnimationFrame(ts => {
+      arenaEl.style.visibility = 'visible';
+      t.stimOnsetRaf = ts; t.stimOnsetNow = now();
+      t.prevCorrectTs = null; t.prevResponseTs = null;
+      state.running = true;
+      if (S.condition === 'Controlled' && S.cue_first_item) startCue(0, t.stimOnsetNow);
+    });
+  });
+}
+
+function hitTest(x, y) {
+  const t = state.trial;
+  const tol = Math.max(t.r * 1.15, 22);
+  let best = -1, bd = Infinity;
+  t.items.forEach((it, i) => { const dd = Math.hypot(it.x - x, it.y - y); if (dd < bd) { bd = dd; best = i; } });
+  return bd <= tol ? best : -1;
+}
+
+function onPointerDown(e) {
+  if (!state.running || !state.trial) return;
+  if (e.target === $('exitBtn')) return;
+  if (!e.isPrimary) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  e.preventDefault();
+  const handlerNow = now();
+  // event.timeStamp is a DOMHighResTimeStamp in the performance.now() timebase on modern browsers.
+  let evTs = e.timeStamp, src = 'event.timeStamp';
+  if (!(evTs > 0) || Math.abs(handlerNow - evTs) > 5000) { evTs = handlerNow; src = 'performance.now (fallback)'; }
+
+  const t = state.trial, S = state.settings;
+  const rect = arenaEl.getBoundingClientRect();
+  const x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const hit = hitTest(x, y);
+  const targetIdx = t.nextIdx;
+  const target = t.items[targetIdx];
+  const correct = hit === targetIdx;
+  const refCorrect = t.prevCorrectTs == null ? t.stimOnsetRaf : t.prevCorrectTs;
+  const refResp = t.prevResponseTs == null ? t.stimOnsetRaf : t.prevResponseTs;
+
+  const row = {
+    ...state.envRow, pointer_type: e.pointerType,
+    phase: t.phase, trial_number: t.trial_number, n_items: t.n_items,
+    arena_w: r3(t.arena.w), arena_h: r3(t.arena.h), circle_diameter_px: r3(t.d),
+    cue_diameter_px: S.condition === 'Controlled' ? r3(S.cue_diameter_factor * t.d) : '',
+    viewport_w: window.innerWidth, viewport_h: window.innerHeight,
+    response_index_in_trial: ++t.responseIndex,
+    target_number: targetIdx + 1,
+    tapped_number: hit >= 0 ? hit + 1 : '',
+    response_type: correct ? 'correct' : (hit < 0 ? 'off_target' : (hit < targetIdx ? 'already_selected' : 'wrong_item')),
+    correct: correct ? 1 : 0,
+    errors_on_this_target: t.errorsOnTarget + (correct ? 0 : 1),
+    tap_x: r3(x), tap_y: r3(y), target_x: r3(target.x), target_y: r3(target.y),
+    tap_dist_to_target_px: r3(Math.hypot(target.x - x, target.y - y)),
+    stimulus_onset_raf_ts: r3(t.stimOnsetRaf), stimulus_onset_now: r3(t.stimOnsetNow),
+    response_event_ts: r3(evTs), response_handler_now: r3(handlerNow), response_ts_source: src,
+    prev_correct_ref_ts: r3(refCorrect),
+    rt_ms: r3(evTs - refCorrect),
+    rt_from_prev_response_ms: r3(evTs - refResp),
+    median_frame_interval_ms: r3(medianFrame()),
+    wallclock_iso: new Date().toISOString(),
+    _cueIdx: targetIdx, _trialRef: t
+  };
+  rows.push(row); t.pendingRows.push(row);
+  t.prevResponseTs = evTs;
+
+  if (correct) {
+    if (t.activeCue && t.activeCue.targetIdx === targetIdx) abortActiveCue('response_before_offset');
+    circleEls[targetIdx].classList.add('done');
+    t.prevCorrectTs = evTs;
+    t.nextIdx++; t.errorsOnTarget = 0;
+    updateHUD();
+    if (t.nextIdx >= t.n_items) { finishTrial(); return; }
+    if (S.condition === 'Controlled') startCue(t.nextIdx, evTs);
+  } else {
+    t.errorsOnTarget++;
+    if (hit >= 0) {
+      const el = circleEls[hit];
+      el.classList.add('wrong');
+      setTimeout(() => el.classList.remove('wrong'), 250);
+    }
+  }
+}
+
+function finalizeRows(t) {
+  // fill cue fields now that all cue offsets are known
+  for (const row of t.pendingRows) {
+    const c = t.cues[row._cueIdx];
+    if (c) {
+      Object.assign(row, {
+        cue_shown: c.onsetRaf != null ? 1 : 0,
+        cue_target_number: c.target_number,
+        cue_center_x: r3(c.cx), cue_center_y: r3(c.cy), cue_offset_from_target_px: r3(c.offPx),
+        cue_scheduled_ts: r3(c.scheduledTs),
+        cue_onset_raf_ts: r3(c.onsetRaf), cue_onset_now: r3(c.onsetNow),
+        cue_offset_raf_ts: r3(c.offsetRaf), cue_offset_now: r3(c.offsetNow),
+        cue_duration_measured_ms: c.onsetRaf != null
+          ? r3(c.offsetRaf != null ? c.offsetRaf - c.onsetRaf : c.offsetNow - c.onsetNow) : '',
+        cue_end_reason: c.onsetRaf == null ? (c.endReason === 'response_before_offset' ? 'response_before_onset' : (c.endReason || '')) : c.endReason,
+        cue_onset_relative_to_prev_tap_ms: c.onsetRaf != null ? r3(c.onsetNow - c.refTs) : ''
+      });
+    } else {
+      row.cue_shown = 0;
+    }
+    row.visibility_hidden_during_trial = t.hiddenDuring ? 1 : 0;
+    row.resized_during_trial = t.resized ? 1 : 0;
+    delete row._cueIdx; delete row._trialRef;
+  }
+  t.pendingRows = [];
+  persist(); updateStoredInfo();
+}
+
+function finishTrial() {
+  const t = state.trial;
+  state.running = false;
+  abortActiveCue('trial_end');
+  finalizeRows(t);
+  setTimeout(nextInPlan, 400);
+}
+
+function nextInPlan() {
+  state.planIdx++;
+  if (state.planIdx >= state.plan.length) { endSession(); return; }
+  const spec = state.plan[state.planIdx];
+  const prev = state.plan[state.planIdx - 1];
+  const S = state.settings;
+  let title, text, btn;
+  if (spec.phase === 'practice') {
+    title = spec.trial_number === 1 ? 'Practice' : `Practice ${spec.trial_number}`;
+    text = `Tap the numbers 1 to ${spec.n_items} in order, as quickly and accurately as you can.`;
+    btn = 'Start practice';
+  } else if (!prev || prev.phase === 'practice') {
+    title = prev ? 'Practice complete' : 'Ready';
+    text = `Now the real test: numbers 1 to 25${S.n_test > 1 ? ` (${S.n_test} rounds)` : ''}. Go as quickly and accurately as you can.`;
+    btn = 'Start test';
+  } else {
+    title = `Round ${prev.trial_number} complete`;
+    text = `Take a short break if you need one. Next: round ${spec.trial_number} of ${S.n_test}.`;
+    btn = 'Start next round';
+  }
+  $('betweenTitle').textContent = title; $('betweenText').textContent = text; $('betweenGo').textContent = btn;
+  show('between');
+}
+
+function endSession() {
+  state.running = false;
+  if (state.trial && state.trial.pendingRows.length) { abortActiveCue('session_ended'); finalizeRows(state.trial); }
+  state.trial = null;
+  circleEls.forEach(e => e.remove()); circleEls = [];
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  renderSummary();
+  show('done');
+}
+
+function renderSummary() {
+  const sid = state.settings ? state.settings.session_id : '';
+  const mine = rows.filter(r => r.session_id === sid && r.session_start_iso === state.sessionStartIso);
+  const groups = {};
+  for (const r of mine) {
+    const k = `${r.phase} ${r.trial_number}`;
+    const g = groups[k] || (groups[k] = { n: 0, err: 0, rts: [], total: 0 });
+    if (r.correct === 1) { g.n++; g.rts.push(+r.rt_ms); } else g.err++;
+  }
+  let h = '<tr><th>Trial</th><th>Correct</th><th>Errors</th><th>Median RT (ms)</th><th>Total time (s)</th></tr>';
+  for (const [k, g] of Object.entries(groups)) {
+    const s = g.rts.slice().sort((a, b) => a - b);
+    const med = s.length ? s[Math.floor(s.length / 2)] : NaN;
+    const tot = g.rts.reduce((a, b) => a + b, 0) / 1000;
+    h += `<tr><td>${k}</td><td>${g.n}</td><td>${g.err}</td><td>${Math.round(med)}</td><td>${tot.toFixed(2)}</td></tr>`;
+  }
+  $('sumTable').innerHTML = mine.length ? h : '';
+  $('exportMsg').textContent = `${rows.length} total rows stored in this browser (all sessions).`;
+}
+
+/* ---------------- events ---------------- */
+$('task').addEventListener('pointerdown', onPointerDown, { passive: false });
+['touchstart', 'touchmove', 'gesturestart', 'dblclick', 'contextmenu'].forEach(ev =>
+  $('task').addEventListener(ev, e => { if (e.target !== $('exitBtn')) e.preventDefault(); }, { passive: false }));
+document.addEventListener('visibilitychange', () => { if (document.hidden && state.running && state.trial) state.trial.hiddenDuring = true; });
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  if (!state.trial) { syncSettingsUI(); return; }
+  if (state.running) state.trial.resized = true;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { placeArena(); if (state.trial && state.trial.activeCue && state.trial.activeCue.status === 'on') positionCue(state.trial.activeCue); }, 50);
+});
+
+$('toInstr').addEventListener('click', () => {
+  const S = readSettings();
+  if (!S.session_id) { $('setupErr').textContent = 'Please enter a participant / session ID.'; return; }
+  if (!S.device_category) { $('setupErr').textContent = 'Please choose a device category.'; return; }
+  $('setupErr').textContent = '';
+  state.settings = S;
+  $('instrCue').style.display = S.condition === 'Controlled' ? '' : 'none';
+  $('instrPractice').textContent = S.n_practice ? `You will start with ${S.n_practice} short practice round${S.n_practice > 1 ? 's' : ''}.` : '';
+  $('instrStart').textContent = S.n_practice ? 'Start practice' : 'Continue';
+  show('instr');
+});
+$('instrBack').addEventListener('click', () => show('setup'));
+$('instrStart').addEventListener('click', () => {
+  const S = state.settings;
+  if (S.fullscreen && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+  state.env = browserInfo();
+  state.sessionStartIso = new Date().toISOString();
+  state.envRow = {
+    session_id: S.session_id, session_start_iso: state.sessionStartIso, device_category: S.device_category,
+    ...state.env,
+    stimulus_area_pct: Math.round(S.stimulus_area_fraction * 100),
+    circle_diameter_fraction: S.circle_diameter_fraction,
+    condition: S.condition,
+    cue_duration_ms_nominal: S.condition === 'Controlled' ? S.cue_duration_ms : '',
+    cue_diameter_factor: S.condition === 'Controlled' ? S.cue_diameter_factor : '',
+    cue_opacity: S.condition === 'Controlled' ? S.cue_opacity : '',
+    cue_onset_delay_ms: S.condition === 'Controlled' ? S.cue_onset_delay_ms : '',
+    cue_first_item: S.condition === 'Controlled' ? (S.cue_first_item ? 1 : 0) : ''
+  };
+  state.plan = buildPlan(S); state.planIdx = -1;
+  // skip the "between" screen for the very first practice trial (instructions already shown)
+  if (state.plan[0] && state.plan[0].phase === 'practice') { state.planIdx = 0; startTrial(state.plan[0]); }
+  else nextInPlan();
+});
+$('betweenGo').addEventListener('click', () => startTrial(state.plan[state.planIdx]));
+$('exitBtn').addEventListener('click', () => { endSession(); });
+$('exitBtn').addEventListener('pointerdown', e => e.stopPropagation());
+
+$('exportBtn').addEventListener('click', () => exportCSV($('exportMsg')));
+$('exportBtnSetup').addEventListener('click', () => exportCSV($('setupErr')));
+function csvFile() { return new File(['\ufeff' + buildCSV()], csvFilename(), { type: 'text/csv' }); }
+try { if (navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.csv', { type: 'text/csv' })] })) $('shareBtn').style.display = ''; } catch (e) {}
+$('shareBtn').addEventListener('click', async () => {
+  if (!rows.length) { $('exportMsg').textContent = 'No data to export.'; return; }
+  try { await navigator.share({ files: [csvFile()], title: csvFilename() }); $('exportMsg').textContent = 'Shared.'; }
+  catch (e) { if (e.name !== 'AbortError') $('exportMsg').textContent = 'Share failed: ' + e.message + ' — use Copy CSV.'; }
+});
+$('copyBtn').addEventListener('click', async () => {
+  const csv = buildCSV();
+  try { await navigator.clipboard.writeText(csv); $('exportMsg').textContent = `Copied ${rows.length} rows to clipboard.`; }
+  catch (e) { $('csvText').style.display = ''; $('csvText').value = csv; $('csvText').select(); $('exportMsg').textContent = 'Clipboard blocked — CSV shown below; select all and copy.'; }
+});
+$('showBtn').addEventListener('click', () => { const ta = $('csvText'); ta.style.display = ta.style.display === 'none' ? '' : 'none'; ta.value = buildCSV(); });
+$('newBtn').addEventListener('click', () => { $('pid').value = ''; $('csvText').style.display = 'none'; updateStoredInfo(); show('setup'); });
+let clearArmed = false;
+$('clearBtn').addEventListener('click', () => {
+  if (!clearArmed) { clearArmed = true; $('clearBtn').textContent = 'Tap again to permanently clear'; setTimeout(() => { clearArmed = false; $('clearBtn').textContent = 'Clear all stored data'; }, 3000); return; }
+  rows = []; persist(); updateStoredInfo(); renderSummary(); $('csvText').value = '';
+  clearArmed = false; $('clearBtn').textContent = 'Clear all stored data';
+});
+
+syncSettingsUI();
+// expose for automated testing only
+window.__trails = { state, get rows() { return rows; }, buildCSV };
+})();
+</script>
+</body>
+</html>
