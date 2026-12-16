@@ -103,8 +103,8 @@
       <div><input id="areaPct" type="range" min="20" max="100" step="10" value="50"><span class="val" id="areaPctVal"></span></div></div>
     <div class="row"><span></span><span class="note">Centered rectangle with this % of the full screen area (same aspect ratio as the screen; each side × √%). Invisible to the participant.</span></div>
     <div class="row"><label for="circDiam">Circle diameter</label>
-      <div><input id="circDiam" type="range" min="0.15" max="0.6" step="0.01" value="0.48"><span class="val" id="circDiamVal"></span></div></div>
-    <div class="row"><span></span><span class="note">Fraction of the characteristic spacing s = √(stimulus area ÷ 25). Default 0.48 matches the BrainCheck Assess reference screen. Scales with the screen.</span></div>
+      <div><input id="circDiam" type="range" min="0.15" max="0.6" step="0.01" value="0.44"><span class="val" id="circDiamVal"></span></div></div>
+    <div class="row"><span></span><span class="note">Fraction of the characteristic spacing s = √(stimulus area ÷ 25). Default 0.44 is about 8% smaller than the BrainCheck Assess reference screen (0.48). Scales with the screen.</span></div>
     <div class="row"><label for="minCenter">Min. centre-to-centre distance</label>
       <div><input id="minCenter" type="range" min="1.05" max="2" step="0.05" value="1.15"><span class="val" id="minCenterVal"></span></div></div>
     <div class="row"><span></span><span class="note">Closest any two circles may be, in circle diameters (1.0 = touching). Default 1.15 reproduces the reference screen (closest pair 1.11 × d, mean nearest-neighbour 1.49 × d).</span></div>
@@ -154,10 +154,12 @@
     <div class="row"><label for="nTest">Test trials (25 items each)</label><input id="nTest" type="number" min="1" max="20" value="1" style="max-width:120px"></div>
     <div class="row"><label for="hudOpt">Progress counter</label>
       <div><label><input id="hudOpt" type="checkbox" checked> show progress counter during trials (uncheck for a clean screen)</label></div></div>
+    <div class="row"><label for="cdSecs">Countdown before each trial</label>
+      <div><input id="cdSecs" type="number" min="0" max="10" step="1" value="3" style="max-width:120px"> <span class="note">seconds (3 = blank screen with 3–2–1 in the centre, then the stimulus; 0 = off)</span></div></div>
     <div class="row"><label for="landOpt">Landscape</label>
       <div><label><input id="landOpt" type="checkbox"> require landscape: ask the participant to rotate the device before each trial</label></div></div>
     <div class="row"><label for="readyDelay">Delay after rotation (ms)</label>
-      <div><input id="readyDelay" type="number" min="0" max="10000" step="250" value="2000" style="max-width:120px"> <span class="note">stimulus appears only after the device has been steadily in landscape this long</span></div></div>
+      <div><input id="readyDelay" type="number" min="0" max="10000" step="250" value="1000" style="max-width:120px"> <span class="note">the countdown starts only after the device has been steadily in landscape this long</span></div></div>
     <div class="row"><label for="fsOpt">Fullscreen</label>
       <div><label><input id="fsOpt" type="checkbox"> request fullscreen when starting (iPhone: use "Add to Home Screen" instead; see note below)</label></div></div>
   </fieldset>
@@ -223,6 +225,11 @@
   <div id="arena">
   </div>
   <div id="cue"></div>
+</section>
+
+<!-- ============ COUNTDOWN ============ -->
+<section id="countdown" class="screen" style="touch-action:none">
+  <div class="bigmsg"><div id="cdNum" style="font-size:min(28vh,28vw);font-weight:600;color:#999;font-variant-numeric:tabular-nums;line-height:1"></div></div>
 </section>
 
 <!-- ============ ROTATE GATE ============ -->
@@ -378,7 +385,8 @@ function readSettings() {
     fullscreen: $('fsOpt').checked,
     show_hud: $('hudOpt').checked,
     require_landscape: $('landOpt').checked,
-    ready_delay_ms: Math.max(0, +$('readyDelay').value || 0)
+    ready_delay_ms: Math.max(0, +$('readyDelay').value || 0),
+    countdown_s: Math.max(0, Math.min(10, Math.round(+$('cdSecs').value || 0)))
   };
 }
 
@@ -402,7 +410,7 @@ const COLUMNS = [
   'cue_shown','cue_target_number','cue_center_x','cue_center_y','cue_offset_from_target_px',
   'cue_scheduled_ts','cue_onset_raf_ts','cue_onset_now','cue_offset_raf_ts','cue_offset_now','cue_duration_measured_ms','cue_duration_measured_now_ms','cue_frames_visible','cue_end_reason',
   'cue_onset_relative_to_prev_tap_ms',
-  'median_frame_interval_ms','visibility_hidden_during_trial','resized_during_trial','orientation_required','orientation_at_stimulus','rotation_wait_ms','orientation_lost_during_trial','wallclock_iso'
+  'median_frame_interval_ms','visibility_hidden_during_trial','resized_during_trial','orientation_required','orientation_at_stimulus','rotation_wait_ms','countdown_s','orientation_lost_during_trial','wallclock_iso'
 ];
 
 function csvEscape(v) {
@@ -631,7 +639,7 @@ let gateToken = 0;
 // stable for ready_delay_ms, then start. Already-landscape devices start immediately (they just pressed Start).
 function gateThenStart(spec) {
   const S = state.settings;
-  if (!S.require_landscape || isLandscape()) { spec._rotationWaitMs = S.require_landscape ? 0 : null; startTrial(spec); return; }
+  if (!S.require_landscape || isLandscape()) { spec._rotationWaitMs = S.require_landscape ? 0 : null; runCountdown(spec); return; }
   try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
   const my = ++gateToken, t0 = now();
   let stableSince = null, lastW = 0, lastH = 0;
@@ -647,14 +655,33 @@ function gateThenStart(spec) {
       const left = S.ready_delay_ms - (now() - stableSince);
       $('rotPhone').style.display = 'none'; $('rotHint').style.display = 'none';
       $('rotTitle').textContent = 'Get ready\u2026';
-      $('rotText').textContent = left > 0 ? `Starting in ${Math.ceil(left / 1000)}` : '';
-      if (left <= 0) { spec._rotationWaitMs = now() - t0; startTrial(spec); return; }
+      $('rotText').textContent = 'Hold the phone steady.';
+      if (left <= 0) { spec._rotationWaitMs = now() - t0; runCountdown(spec); return; }
     } else if (stableSince != null) {
       stableSince = null;
       $('rotTitle').textContent = 'Please turn your phone sideways';
       $('rotText').textContent = 'Hold it horizontally (landscape) with both hands. The task will begin automatically.';
       $('rotPhone').style.display = ''; $('rotHint').style.display = '';
     }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+
+// Blank screen with a centred 3-2-1 countdown (1 s per number, rAF-driven), then the stimulus.
+// If landscape is required and the device leaves landscape during the countdown, go back to the rotate prompt.
+function runCountdown(spec) {
+  const S = state.settings;
+  if (!S.countdown_s) { startTrial(spec); return; }
+  const my = ++gateToken, t0 = now(), total = S.countdown_s * 1000;
+  $('cdNum').textContent = S.countdown_s;
+  show('countdown');
+  function tick() {
+    if (my !== gateToken) return;
+    if (S.require_landscape && !isLandscape()) { gateThenStart(spec); return; }
+    const left = total - (now() - t0);
+    if (left <= 0) { $('cdNum').textContent = ''; startTrial(spec); return; }
+    $('cdNum').textContent = Math.ceil(left / 1000);
     requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);
@@ -807,6 +834,7 @@ function finalizeRows(t) {
     row.orientation_required = state.settings.require_landscape ? 1 : 0;
     row.orientation_at_stimulus = t.orientationAtStim || '';
     row.rotation_wait_ms = t.rotationWaitMs != null ? r3(t.rotationWaitMs) : '';
+    row.countdown_s = state.settings.countdown_s;
     row.orientation_lost_during_trial = t.orientationLost ? 1 : 0;
     delete row._cueIdx; delete row._trialRef;
   }
