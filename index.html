@@ -56,6 +56,7 @@
   table.sum { border-collapse:collapse; margin:10px auto; font-variant-numeric:tabular-nums; }
   table.sum td, table.sum th { border-bottom:1px solid #eee; padding:4px 10px; text-align:right; font-size:.92rem; }
   table.sum th:first-child, table.sum td:first-child { text-align:left; }
+  @media (max-width:600px) { table.sum td, table.sum th { padding:3px 4px; font-size:.74rem; } }
 
   /* Task screen */
   #task { touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; overflow:hidden; cursor:default; }
@@ -230,7 +231,8 @@
 <div class="panel center">
   <h1>Session complete</h1>
   <p class="sub">Thank you! Hand the device back to the experimenter.</p>
-  <table class="sum" id="sumTable"></table>
+  <div style="overflow-x:auto"><table class="sum" id="sumTable"></table></div>
+  <p class="note" id="sumNote" style="max-width:640px;margin:4px auto 0"></p>
   <div class="actions" style="justify-content:center">
     <button id="exportBtn">Download CSV</button>
     <button id="shareBtn" style="display:none">Share / Save CSV…</button>
@@ -363,7 +365,7 @@ const COLUMNS = [
   'tap_x','tap_y','target_x','target_y','tap_dist_to_target_px',
   'stimulus_onset_raf_ts','stimulus_onset_now',
   'response_event_ts','response_handler_now','response_ts_source',
-  'prev_correct_ref_ts','rt_ms','rt_from_prev_response_ms',
+  'prev_correct_ref_ts','rt_ms','rt_minus_cue_ms','rt_from_prev_response_ms',
   'cue_shown','cue_target_number','cue_center_x','cue_center_y','cue_offset_from_target_px',
   'cue_scheduled_ts','cue_onset_raf_ts','cue_onset_now','cue_offset_raf_ts','cue_offset_now','cue_duration_measured_ms','cue_duration_measured_now_ms','cue_frames_visible','cue_end_reason',
   'cue_onset_relative_to_prev_tap_ms',
@@ -670,6 +672,11 @@ function finalizeRows(t) {
     } else {
       row.cue_shown = 0;
     }
+    // RT minus the measured on-screen cue duration for this item (correct taps only; 0 subtracted if no cue was shown)
+    if (row.correct === 1) {
+      const cd = row.cue_shown === 1 && row.cue_duration_measured_ms !== '' ? +row.cue_duration_measured_ms : 0;
+      row.rt_minus_cue_ms = r3(+row.rt_ms - cd);
+    } else row.rt_minus_cue_ms = '';
     row.visibility_hidden_during_trial = t.hiddenDuring ? 1 : 0;
     row.resized_during_trial = t.resized ? 1 : 0;
     delete row._cueIdx; delete row._trialRef;
@@ -726,17 +733,20 @@ function renderSummary() {
   const groups = {};
   for (const r of mine) {
     const k = `${r.phase} ${r.trial_number}`;
-    const g = groups[k] || (groups[k] = { n: 0, err: 0, rts: [], total: 0 });
-    if (r.correct === 1) { g.n++; g.rts.push(+r.rt_ms); } else g.err++;
+    const g = groups[k] || (groups[k] = { n: 0, err: 0, rts: [], adj: [] });
+    if (r.correct === 1) { g.n++; g.rts.push(+r.rt_ms); g.adj.push(+r.rt_minus_cue_ms); } else g.err++;
   }
-  let h = '<tr><th>Trial</th><th>Correct</th><th>Errors</th><th>Median RT (ms)</th><th>Total time (s)</th></tr>';
+  const median = a => { if (!a.length) return NaN; const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const sd = a => { if (a.length < 2) return NaN; const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / (a.length - 1)); };
+  const fmt = v => Number.isFinite(v) ? Math.round(v) : '\u2013';
+  let h = '<tr><th>Trial</th><th>Correct</th><th>Errors</th><th>Median RT</th><th>Median RT \u2212 cue</th><th>Min\u2013Max RT</th><th>SD RT</th><th>Total (s)</th></tr>';
   for (const [k, g] of Object.entries(groups)) {
-    const s = g.rts.slice().sort((a, b) => a - b);
-    const med = s.length ? s[Math.floor(s.length / 2)] : NaN;
     const tot = g.rts.reduce((a, b) => a + b, 0) / 1000;
-    h += `<tr><td>${k}</td><td>${g.n}</td><td>${g.err}</td><td>${Math.round(med)}</td><td>${tot.toFixed(2)}</td></tr>`;
+    const range = g.rts.length ? `${fmt(Math.min(...g.rts))}\u2013${fmt(Math.max(...g.rts))}` : '\u2013';
+    h += `<tr><td>${k}</td><td>${g.n}</td><td>${g.err}</td><td>${fmt(median(g.rts))}</td><td>${fmt(median(g.adj))}</td><td>${range}</td><td>${fmt(sd(g.rts))}</td><td>${tot.toFixed(2)}</td></tr>`;
   }
   $('sumTable').innerHTML = mine.length ? h : '';
+  $('sumNote').textContent = mine.length ? 'RT columns in ms, from correct taps only. RT \u2212 cue subtracts the measured on-screen duration of the cue shown for that item (0 when no cue was shown, e.g. Original condition; if the tap ended the cue early, its shortened duration is subtracted). SD = sample SD.' : '';
   $('exportMsg').textContent = `${rows.length} total rows stored in this browser (all sessions).`;
 }
 
