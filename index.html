@@ -100,11 +100,14 @@
   <fieldset>
     <legend>Stimulus</legend>
     <div class="row"><label for="areaPct">Stimulus area</label>
-      <div><input id="areaPct" type="range" min="20" max="100" step="10" value="60"><span class="val" id="areaPctVal"></span></div></div>
+      <div><input id="areaPct" type="range" min="20" max="100" step="10" value="50"><span class="val" id="areaPctVal"></span></div></div>
     <div class="row"><span></span><span class="note">Centered rectangle with this % of the full screen area (same aspect ratio as the screen; each side × √%). Invisible to the participant.</span></div>
     <div class="row"><label for="circDiam">Circle diameter</label>
-      <div><input id="circDiam" type="range" min="0.15" max="0.45" step="0.01" value="0.33"><span class="val" id="circDiamVal"></span></div></div>
-    <div class="row"><span></span><span class="note">Fraction of the characteristic spacing s = √(stimulus area ÷ 25). 0.33 ≈ ⅓ of the average distance. Scales with the screen.</span></div>
+      <div><input id="circDiam" type="range" min="0.15" max="0.6" step="0.01" value="0.48"><span class="val" id="circDiamVal"></span></div></div>
+    <div class="row"><span></span><span class="note">Fraction of the characteristic spacing s = √(stimulus area ÷ 25). Default 0.48 matches the BrainCheck Assess reference screen. Scales with the screen.</span></div>
+    <div class="row"><label for="minCenter">Min. centre-to-centre distance</label>
+      <div><input id="minCenter" type="range" min="1.05" max="2" step="0.05" value="1.15"><span class="val" id="minCenterVal"></span></div></div>
+    <div class="row"><span></span><span class="note">Closest any two circles may be, in circle diameters (1.0 = touching). Default 1.15 reproduces the reference screen (closest pair 1.11 × d, mean nearest-neighbour 1.49 × d).</span></div>
     <div class="row"><label for="consecMin">Min. distance between consecutive numbers</label>
       <div><input id="consecMin" type="range" min="0" max="2" step="0.1" value="1"><span class="val" id="consecMinVal"></span></div></div>
     <div class="row"><span></span><span class="note">Each number n+1 is placed at least this far (centre to centre, in units of s) from n, so the next target is never right next to the current one. 0 = off (purely random order). Circle positions stay uniformly random; only the numbering order is constrained.</span></div>
@@ -129,7 +132,7 @@
         </div>
       </div>
       <div class="row"><label for="cueDiam">Clear-region diameter</label>
-        <div><input id="cueDiam" type="range" min="3" max="14" step="0.5" value="7"><span class="val" id="cueDiamVal"></span></div></div>
+        <div><input id="cueDiam" type="range" min="2" max="12" step="0.5" value="5"><span class="val" id="cueDiamVal"></span></div></div>
       <div class="row"><label for="cueOpac">Dimming intensity</label>
         <div><input id="cueOpac" type="range" min="0.03" max="0.5" step="0.01" value="0.15"><span class="val" id="cueOpacVal"></span></div></div>
       <div class="row"><label for="cueFeather">Edge softness</label>
@@ -179,7 +182,7 @@
       <li><b>Not controlled:</b> refresh rate, display latency, background tabs, power-saving throttling (Low Power Mode on iOS can cap rAF at 30 Hz), browser zoom. Avoid switching tabs during a trial; a <code>visibility_hidden_during_trial</code> flag is logged.</li>
       <li><b>Refresh estimate</b> (median rAF interval) is logged per row only as a diagnostic; it is never used to compute RTs.</li>
       <li><b>Hit area.</b> A tap counts on the nearest circle within max(1.15 × radius, 22 px) of its centre. Raw tap x/y and distance to the intended target are logged so you can re-score with stricter rules.</li>
-      <li><b>Layout.</b> Stimulus area = centered rectangle with an adjustable % of the viewport area (20–100 % in 10 % steps; each side × √%, e.g. 60 % → 77.5 % of width and height). Characteristic spacing s = √(area / 25); circle diameter = adjustable fraction × s (default 0.33 ≈ s/3); minimum centre-to-centre distance = 1.4 × diameter (no overlap). Positions are random per trial. Numbering: a random path through the positions in which consecutive numbers are ≥ the set minimum distance apart (randomized backtracking search; target and achieved minimum logged). Cue: peripheral dimming — a full-screen overlay that is fully transparent within the clear radius R (diameter set in multiples of the circle diameter), then ramps smoothly (smoothstep, 8 stops) to translucent black over a fade width F = softness × R. Items inside R are pixel-identical to the Original condition.</li>
+      <li><b>Layout.</b> Stimulus area = centered rectangle with an adjustable % of the viewport area (20–100 % in 10 % steps; each side × √%, e.g. 60 % → 77.5 % of width and height). Characteristic spacing s = √(area / 25); circle diameter = adjustable fraction × s (default 0.48); minimum centre-to-centre distance = adjustable, default 1.15 × diameter. Defaults were measured from a BrainCheck Assess Trails A reference screenshot (items span ≈ 50 % of the area below the header; d/s = 0.485; closest pair 1.11 d; mean nearest neighbour 1.49 d; digit cap height 0.33 d). Positions are random per trial. Numbering: a random path through the positions in which consecutive numbers are ≥ the set minimum distance apart (randomized backtracking search; target and achieved minimum logged). Cue: peripheral dimming — a full-screen overlay that is fully transparent within the clear radius R (diameter set in multiples of the circle diameter), then ramps smoothly (smoothstep, 8 stops) to translucent black over a fade width F = softness × R. Items inside R are pixel-identical to the Original condition.</li>
     </ul>
   </details>
 </div>
@@ -340,6 +343,7 @@ function syncSettingsUI() {
   $('areaPctVal').textContent = `${ap}% of screen area  (≈ ${Math.round(ak * 100)}% × ${Math.round(ak * 100)}% of width × height)`;
   const A0 = computeArena(), s0 = Math.sqrt(A0.w * A0.h / 25), cf = +$('circDiam').value;
   $('circDiamVal').textContent = `${cf.toFixed(2)} × s  (≈ ${Math.round(cf * s0)} px on this screen now)`;
+  $('minCenterVal').textContent = `${(+$('minCenter').value).toFixed(2)} × circle diameter  (≈ ${Math.round(+$('minCenter').value * cf * s0)} px)`;
   const cm = +$('consecMin').value;
   $('consecMinVal').textContent = cm > 0 ? `${cm.toFixed(1)} × s  (≈ ${Math.round(cm * s0)} px)` : 'off';
   $('cueDiamVal').textContent = `${(+$('cueDiam').value).toFixed(1)} × circle diameter  (≈ ${Math.round(+$('cueDiam').value * cf * s0)} px)`;
@@ -360,6 +364,7 @@ function readSettings() {
     cue_duration_ms: +radio('cuedur'),
     stimulus_area_fraction: +$('areaPct').value / 100,
     circle_diameter_fraction: +$('circDiam').value,
+    min_center_factor: +$('minCenter').value,
     consec_min_factor: +$('consecMin').value,
     cue_diameter_factor: +$('cueDiam').value,
     cue_dim_alpha: +$('cueOpac').value,
@@ -388,7 +393,7 @@ const COLUMNS = [
   'session_id','session_start_iso','device_category','browser','platform','user_agent','screen_w','screen_h','viewport_w','viewport_h','dpr',
   'max_touch_points','cross_origin_isolated','pointer_type',
   'condition','cue_duration_ms_nominal','cue_type','cue_diameter_factor','cue_diameter_px','cue_dim_alpha','cue_feather','cue_feather_px','cue_jitter','cue_onset_delay_ms','cue_first_item',
-  'phase','trial_number','n_items','stimulus_area_pct','arena_w','arena_h','circle_diameter_fraction','circle_diameter_px','consec_min_factor','consec_min_target_px','consec_min_achieved_px','dist_from_prev_target_px',
+  'phase','trial_number','n_items','stimulus_area_pct','arena_w','arena_h','circle_diameter_fraction','circle_diameter_px','min_center_factor','consec_min_factor','consec_min_target_px','consec_min_achieved_px','dist_from_prev_target_px',
   'response_index_in_trial','target_number','tapped_number','response_type','correct','errors_on_this_target',
   'tap_x','tap_y','target_x','target_y','tap_dist_to_target_px',
   'stimulus_onset_raf_ts','stimulus_onset_now',
@@ -447,7 +452,7 @@ function computeArena() {
 //     and backtracking. If no valid order exists for a point set, a new point set is drawn; after
 //     repeated failures the constraint is relaxed by 5% (the achieved minimum is logged per row).
 function placePoints(nItems, arena, d, r) {
-  let minDist = 1.4 * d;
+  let minDist = Math.max(1.02, state.settings.min_center_factor) * d;
   for (let attempt = 0; attempt < 200; attempt++) {
     const pts = [];
     let ok = true;
@@ -537,7 +542,7 @@ function placeArena() {
   const s = Math.sqrt(A.w * A.h / 25);
   t.d = s * state.settings.circle_diameter_fraction; t.r = t.d / 2;
   Object.assign(arenaEl.style, { left: A.left + 'px', top: A.top + 'px', width: A.w + 'px', height: A.h + 'px' });
-  const fs = Math.max(10, t.d * 0.48);
+  const fs = Math.max(10, t.d * 0.46);   // digit cap height ≈ 0.33 × diameter, as on the reference screen
   t.items.forEach((it, i) => {
     it.x = it.nx * A.w; it.y = it.ny * A.h;
     const el = circleEls[i];
@@ -914,6 +919,7 @@ $('instrStart').addEventListener('click', () => {
     ...state.env,
     stimulus_area_pct: Math.round(S.stimulus_area_fraction * 100),
     circle_diameter_fraction: S.circle_diameter_fraction,
+    min_center_factor: S.min_center_factor,
     consec_min_factor: S.consec_min_factor,
     condition: S.condition,
     cue_duration_ms_nominal: S.condition === 'Controlled' ? S.cue_duration_ms : '',
