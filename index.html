@@ -105,6 +105,9 @@
     <div class="row"><label for="circDiam">Circle diameter</label>
       <div><input id="circDiam" type="range" min="0.15" max="0.45" step="0.01" value="0.33"><span class="val" id="circDiamVal"></span></div></div>
     <div class="row"><span></span><span class="note">Fraction of the characteristic spacing s = √(stimulus area ÷ 25). 0.33 ≈ ⅓ of the average distance. Scales with the screen.</span></div>
+    <div class="row"><label for="consecMin">Min. distance between consecutive numbers</label>
+      <div><input id="consecMin" type="range" min="0" max="2" step="0.1" value="1"><span class="val" id="consecMinVal"></span></div></div>
+    <div class="row"><span></span><span class="note">Each number n+1 is placed at least this far (centre to centre, in units of s) from n, so the next target is never right next to the current one. 0 = off (purely random order). Circle positions stay uniformly random; only the numbering order is constrained.</span></div>
   </fieldset>
 
   <fieldset>
@@ -176,7 +179,7 @@
       <li><b>Not controlled:</b> refresh rate, display latency, background tabs, power-saving throttling (Low Power Mode on iOS can cap rAF at 30 Hz), browser zoom. Avoid switching tabs during a trial; a <code>visibility_hidden_during_trial</code> flag is logged.</li>
       <li><b>Refresh estimate</b> (median rAF interval) is logged per row only as a diagnostic; it is never used to compute RTs.</li>
       <li><b>Hit area.</b> A tap counts on the nearest circle within max(1.15 × radius, 22 px) of its centre. Raw tap x/y and distance to the intended target are logged so you can re-score with stricter rules.</li>
-      <li><b>Layout.</b> Stimulus area = centered rectangle with an adjustable % of the viewport area (20–100 % in 10 % steps; each side × √%, e.g. 60 % → 77.5 % of width and height). Characteristic spacing s = √(area / 25); circle diameter = adjustable fraction × s (default 0.33 ≈ s/3); minimum centre-to-centre distance = 1.4 × diameter (no overlap). Positions are random per trial. Cue: peripheral dimming — a full-screen overlay that is fully transparent within the clear radius R (diameter set in multiples of the circle diameter), then ramps smoothly (smoothstep, 8 stops) to translucent black over a fade width F = softness × R. Items inside R are pixel-identical to the Original condition.</li>
+      <li><b>Layout.</b> Stimulus area = centered rectangle with an adjustable % of the viewport area (20–100 % in 10 % steps; each side × √%, e.g. 60 % → 77.5 % of width and height). Characteristic spacing s = √(area / 25); circle diameter = adjustable fraction × s (default 0.33 ≈ s/3); minimum centre-to-centre distance = 1.4 × diameter (no overlap). Positions are random per trial. Numbering: a random path through the positions in which consecutive numbers are ≥ the set minimum distance apart (randomized backtracking search; target and achieved minimum logged). Cue: peripheral dimming — a full-screen overlay that is fully transparent within the clear radius R (diameter set in multiples of the circle diameter), then ramps smoothly (smoothstep, 8 stops) to translucent black over a fade width F = softness × R. Items inside R are pixel-identical to the Original condition.</li>
     </ul>
   </details>
 </div>
@@ -337,6 +340,8 @@ function syncSettingsUI() {
   $('areaPctVal').textContent = `${ap}% of screen area  (≈ ${Math.round(ak * 100)}% × ${Math.round(ak * 100)}% of width × height)`;
   const A0 = computeArena(), s0 = Math.sqrt(A0.w * A0.h / 25), cf = +$('circDiam').value;
   $('circDiamVal').textContent = `${cf.toFixed(2)} × s  (≈ ${Math.round(cf * s0)} px on this screen now)`;
+  const cm = +$('consecMin').value;
+  $('consecMinVal').textContent = cm > 0 ? `${cm.toFixed(1)} × s  (≈ ${Math.round(cm * s0)} px)` : 'off';
   $('cueDiamVal').textContent = `${(+$('cueDiam').value).toFixed(1)} × circle diameter  (≈ ${Math.round(+$('cueDiam').value * cf * s0)} px)`;
   $('cueOpacVal').textContent = `${Math.round(+$('cueOpac').value * 100)}% black outside`;
   $('cueFeatherVal').textContent = `fade width = ${(+$('cueFeather').value).toFixed(2)} × clear radius`;
@@ -355,6 +360,7 @@ function readSettings() {
     cue_duration_ms: +radio('cuedur'),
     stimulus_area_fraction: +$('areaPct').value / 100,
     circle_diameter_fraction: +$('circDiam').value,
+    consec_min_factor: +$('consecMin').value,
     cue_diameter_factor: +$('cueDiam').value,
     cue_dim_alpha: +$('cueOpac').value,
     cue_feather: +$('cueFeather').value,
@@ -382,7 +388,7 @@ const COLUMNS = [
   'session_id','session_start_iso','device_category','browser','platform','user_agent','screen_w','screen_h','viewport_w','viewport_h','dpr',
   'max_touch_points','cross_origin_isolated','pointer_type',
   'condition','cue_duration_ms_nominal','cue_type','cue_diameter_factor','cue_diameter_px','cue_dim_alpha','cue_feather','cue_feather_px','cue_jitter','cue_onset_delay_ms','cue_first_item',
-  'phase','trial_number','n_items','stimulus_area_pct','arena_w','arena_h','circle_diameter_fraction','circle_diameter_px',
+  'phase','trial_number','n_items','stimulus_area_pct','arena_w','arena_h','circle_diameter_fraction','circle_diameter_px','consec_min_factor','consec_min_target_px','consec_min_achieved_px','dist_from_prev_target_px',
   'response_index_in_trial','target_number','tapped_number','response_type','correct','errors_on_this_target',
   'tap_x','tap_y','target_x','target_y','tap_dist_to_target_px',
   'stimulus_onset_raf_ts','stimulus_onset_now',
@@ -433,9 +439,14 @@ function computeArena() {
   const aw = W * k, ah = H * k;
   return { left: (W - aw) / 2, top: (H - ah) / 2, w: aw, h: ah };
 }
-function generateLayout(nItems, arena) {
-  const s = Math.sqrt(arena.w * arena.h / 25);   // characteristic spacing for 25 items
-  const d = s * state.settings.circle_diameter_fraction, r = d / 2;
+// Layout in two steps:
+//  1) Random non-overlapping positions (rejection sampling; uniform over the stimulus area).
+//  2) Number assignment = a random Hamiltonian path through those positions in which every consecutive
+//     pair (n, n+1) is at least `consecMin` apart. Found by randomized depth-first search with
+//     Warnsdorff ordering (try the candidate with the fewest onward options first, random tie-break)
+//     and backtracking. If no valid order exists for a point set, a new point set is drawn; after
+//     repeated failures the constraint is relaxed by 5% (the achieved minimum is logged per row).
+function placePoints(nItems, arena, d, r) {
   let minDist = 1.4 * d;
   for (let attempt = 0; attempt < 200; attempt++) {
     const pts = [];
@@ -449,10 +460,56 @@ function generateLayout(nItems, arena) {
       }
       ok = placed;
     }
-    if (ok) return { d, r, pts: pts.map(p => ({ nx: p.x / arena.w, ny: p.y / arena.h })), minDist };
+    if (ok) return pts;
     if (attempt % 20 === 19) minDist = Math.max(minDist * 0.95, 1.05 * d);  // never allow overlap
   }
   throw new Error('Layout generation failed');
+}
+function orderPoints(pts, minC) {
+  const n = pts.length;
+  const D = pts.map(a => pts.map(b => Math.hypot(a.x - b.x, a.y - b.y)));
+  const ok = (i, j) => i !== j && D[i][j] >= minC;
+  const used = new Array(n).fill(false), path = [];
+  let budget = 20000;
+  function dfs(cur) {
+    if (path.length === n) return true;
+    if (--budget < 0) return false;
+    const cand = [];
+    for (let j = 0; j < n; j++) if (!used[j] && ok(cur, j)) {
+      let deg = 0; for (let k = 0; k < n; k++) if (!used[k] && k !== j && ok(j, k)) deg++;
+      cand.push({ j, deg, rnd: Math.random() });
+    }
+    cand.sort((a, b) => a.deg - b.deg || a.rnd - b.rnd);
+    for (const c of cand) {
+      used[c.j] = true; path.push(c.j);
+      if (dfs(c.j)) return true;
+      used[c.j] = false; path.pop();
+      if (budget < 0) return false;
+    }
+    return false;
+  }
+  const starts = [...Array(n).keys()].sort(() => Math.random() - 0.5);
+  for (const s0 of starts.slice(0, 5)) {
+    used.fill(false); path.length = 0; used[s0] = true; path.push(s0);
+    if (dfs(s0)) return path.map(i => pts[i]);
+    if (budget < 0) break;
+  }
+  return null;
+}
+function generateLayout(nItems, arena) {
+  const s = Math.sqrt(arena.w * arena.h / 25);   // characteristic spacing for 25 items
+  const d = s * state.settings.circle_diameter_fraction, r = d / 2;
+  const target = Math.max(0, state.settings.consec_min_factor) * s;
+  let minC = target, ordered = null;
+  for (let attempt = 0; attempt < 60 && !ordered; attempt++) {
+    const pts = placePoints(nItems, arena, d, r);
+    ordered = minC > 0 ? orderPoints(pts, minC) : pts;
+    if (!ordered && attempt % 10 === 9) minC *= 0.95;
+  }
+  if (!ordered) ordered = placePoints(nItems, arena, d, r);
+  let achieved = Infinity;
+  for (let i = 1; i < ordered.length; i++) achieved = Math.min(achieved, Math.hypot(ordered[i].x - ordered[i - 1].x, ordered[i].y - ordered[i - 1].y));
+  return { d, r, pts: ordered.map(p => ({ nx: p.x / arena.w, ny: p.y / arena.h })), consecTarget: target, consecAchieved: achieved };
 }
 
 /* ---------------- experiment state ---------------- */
@@ -603,7 +660,7 @@ function startTrial(spec) {
   const A = computeArena();
   const L = generateLayout(spec.n_items, A);
   const t = state.trial = {
-    ...spec, arena: A, d: L.d, r: L.r,
+    ...spec, arena: A, d: L.d, r: L.r, consecTargetPx: L.consecTarget, consecAchievedPx: L.consecAchieved,
     items: L.pts.map(p => ({ nx: p.nx, ny: p.ny })),
     nextIdx: 0, errorsOnTarget: 0, responseIndex: 0,
     stimOnsetRaf: null, stimOnsetNow: null,
@@ -681,6 +738,8 @@ function onPointerDown(e) {
     errors_on_this_target: t.errorsOnTarget + (correct ? 0 : 1),
     tap_x: r3(x), tap_y: r3(y), target_x: r3(target.x), target_y: r3(target.y),
     tap_dist_to_target_px: r3(Math.hypot(target.x - x, target.y - y)),
+    dist_from_prev_target_px: targetIdx > 0 ? r3(Math.hypot(target.x - t.items[targetIdx - 1].x, target.y - t.items[targetIdx - 1].y)) : '',
+    consec_min_target_px: r3(t.consecTargetPx), consec_min_achieved_px: r3(t.consecAchievedPx),
     stimulus_onset_raf_ts: r3(t.stimOnsetRaf), stimulus_onset_now: r3(t.stimOnsetNow),
     response_event_ts: r3(evTs), response_handler_now: r3(handlerNow), response_ts_source: src,
     prev_correct_ref_ts: r3(refCorrect),
@@ -855,6 +914,7 @@ $('instrStart').addEventListener('click', () => {
     ...state.env,
     stimulus_area_pct: Math.round(S.stimulus_area_fraction * 100),
     circle_diameter_fraction: S.circle_diameter_fraction,
+    consec_min_factor: S.consec_min_factor,
     condition: S.condition,
     cue_duration_ms_nominal: S.condition === 'Controlled' ? S.cue_duration_ms : '',
     cue_diameter_factor: S.condition === 'Controlled' ? S.cue_diameter_factor : '',
